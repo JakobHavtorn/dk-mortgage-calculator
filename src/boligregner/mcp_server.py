@@ -352,9 +352,9 @@ def calculate_mortgage(
     -------
     dict
         The full calculation result: ``desired_provenu``, ``start_date``,
-        ``horizon_date``, ``tax_rate``, ``tax_deduction``, ``alternatives`` (one
-        summary per alternative), and ``horizon_analyses`` (one per alternative, each with
-        a scenario row per rate shock). ``monthly_ydelse_*`` are kr. per month,
+        ``horizon_date``, ``tax_rate``, ``tax_deduction``, ``alternatives``. Each
+        alternative has totals, its loans (``components``) and its horizon analysis
+        (``scenarios``, one row per rate shock). ``monthly_ydelse_*`` are kr. per month,
         also for loans that pay quarterly. ``terminsydelse`` on each loan is
         the amount per payment, ``payments_per_year`` times a year. Both are the
         first payment. For a loan with afdragsfrihed,

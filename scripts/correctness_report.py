@@ -168,10 +168,10 @@ def _rows_for_case(case: dict) -> list[Row]:
                 (
                     cid,
                     "Horizon rente",
-                    _money(row.rente_total),
+                    _money(row.rente_and_bidrag_total_after_tax),
                     _money(h0["rente"]),
-                    _abs_money(row.rente_total, h0["rente"]),
-                    _rel_diff(row.rente_total, h0["rente"]),
+                    _abs_money(row.rente_and_bidrag_total_after_tax, h0["rente"]),
+                    _rel_diff(row.rente_and_bidrag_total_after_tax, h0["rente"]),
                 )
             )
         if "afdrag" in h0:
@@ -190,10 +190,10 @@ def _rows_for_case(case: dict) -> list[Row]:
                 (
                     cid,
                     "Horizon ydelse",
-                    _money(row.ydelse_total),
+                    _money(row.ydelse_total_after_tax),
                     _money(h0["ydelse"]),
-                    _abs_money(row.ydelse_total, h0["ydelse"]),
-                    _rel_diff(row.ydelse_total, h0["ydelse"]),
+                    _abs_money(row.ydelse_total_after_tax, h0["ydelse"]),
+                    _rel_diff(row.ydelse_total_after_tax, h0["ydelse"]),
                 )
             )
         if "restgaeld" in h0:

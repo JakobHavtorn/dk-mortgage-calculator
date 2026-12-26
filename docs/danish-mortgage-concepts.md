@@ -23,7 +23,7 @@ The code uses the Danish mortgage terms, so it can be compared directly with bol
 | `kursvaerdi` | kursværdi | Market value of the loan: `hovedstol` × `kurs` / 100, or `hovedstol` for a kontantlån |
 | `udstedelsesomkostninger` | udstedelsesomkostninger | Costs to issue the loan, in kr. As input: `_kr` for an amount, `_pct` for a fraction of `hovedstol` (0.0177 = 1.77%) |
 | `bidrag`, `bidragssats` | bidrag, bidragssats | Yearly fee to the mortgage institution, in kr. and as a fraction of `hovedstol` |
-| `rente` | rente | Interest in kr. A percentage is always a `rate` |
+| `rente` | rente | Interest in kr., without `bidrag`. A percentage is always a `rate` |
 | `afdrag` | afdrag | Repayment of principal |
 | `ydelse` | ydelse | Payment: `rente` + `bidrag` + `afdrag`. `monthly_ydelse_*` is per month. The first payment, so without `afdrag` for a loan with afdragsfrihed; `monthly_ydelse_with_afdrag_before_tax` is the amount once `afdrag` starts |
 | `terminsydelse` | terminsydelse | The `ydelse` the borrower pays each time, for example per quarter |
