@@ -88,6 +88,10 @@ REFERENCE_RATE_TYPES = frozenset({LoanType.CITA, LoanType.CIBOR, LoanType.DESTR}
 # Shares can come from binary floats, so their sum can miss 1 by a rounding error.
 PROVENU_SHARE_TOLERANCE = Decimal("1e-9")
 
+# A T-lån runs at most 30 years, plus the part-period before the first regular
+# payment. boligregner.dk includes that part-period: 30 years there is up to 31.
+T_LOAN_MAX_MATURITY_YEARS = 31
+
 # ─── Inputs ──────────────────────────────────────────────────────────
 
 
@@ -175,8 +179,10 @@ class LoanSpec(_StrictInput):
         default=None,
         description="Fixed ydelse for T-lån in kr. per month, excluding bidrag, "
         "whatever payments_per_year is (overrides annuity calculation). "
-        "The loan term adjusts to fit this payment. With interest_only_years, the "
-        "payment starts after those years.",
+        "The loan term adjusts to fit this payment, up to maturity_years. If the "
+        "payment is too low for that, the engine raises it; the result has the "
+        "actual payment. With interest_only_years, the payment starts after those "
+        "years, and they count toward maturity_years.",
     )
     reference_rate: Decimal | None = Field(
         default=None,
@@ -246,6 +252,13 @@ class LoanSpec(_StrictInput):
             raise ValueError("T-lån requires fixed_monthly_ydelse")
         if self.loan_type != LoanType.T and self.fixed_monthly_ydelse is not None:
             raise ValueError("fixed_monthly_ydelse is only for T-lån")
+        if (
+            self.loan_type == LoanType.T
+            and self.maturity_years > T_LOAN_MAX_MATURITY_YEARS
+        ):
+            raise ValueError(
+                f"maturity_years of a T-lån must be at most {T_LOAN_MAX_MATURITY_YEARS}"
+            )
         if self.udstedelsesomkostninger_kr is not None and (
             self.udstedelsesomkostninger_pct != 0
         ):
@@ -391,6 +404,9 @@ class LoanComponentResult(BaseModel):
     monthly_ydelse_with_afdrag_before_tax: Decimal | None = None
     aap_before_tax: Decimal  # ÅOP før skat (annual cost in percent)
     interest_only_years: int = 0  # Years of afdragsfrihed (0 = standard annuity)
+    # T-lån: kr./md without bidrag. Above the input if that was too low to pay off
+    # the loan within maturity_years. None for other loans.
+    fixed_monthly_ydelse: Decimal | None = None
     actual_maturity_years: Decimal | None = (
         None  # Actual term for T-lån (variable duration)
     )

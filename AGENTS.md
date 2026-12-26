@@ -39,14 +39,14 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 - `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. Rate shocks affect amortization rate, redemption at par.
-- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. `_solve_for_n()` computes duration from the fixed payment. Rate shocks change duration, not payment. Negative amortization when payment < interest (balance grows).
+- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. `_solve_for_n()` computes duration from the fixed payment. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
 - `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. Uses a constant-rate-per-scenario model (same as flexlån for ÅOP). The horizon rate path applies an additional ACT/360→ACT/365 day-count conversion plus quarterly compounding via `_cita_rate_adjustment()` (PR #37); the ÅOP path is intentionally unchanged.
 - `CIBOR` — CIBOR-referencerente: same structure as CITA, being phased out in favor of DESTR.
 - `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
 
 ### Afdragsfrihed
 
-**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `terminsydelse` and `monthly_ydelse_*` are the first payment, without afdrag; `monthly_ydelse_with_afdrag_before_tax` on the loan is the annuity payment after the IO period. Available on all loan types — a cross-cutting feature, not a loan type. For a T-lån, `fixed_monthly_ydelse` starts after the IO period, and the term is the IO years plus the time the payment needs.
+**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `terminsydelse` and `monthly_ydelse_*` are the first payment, without afdrag; `monthly_ydelse_with_afdrag_before_tax` on the loan is the annuity payment after the IO period. Available on all loan types — a cross-cutting feature, not a loan type. For a T-lån, `fixed_monthly_ydelse` starts after the IO period, and the term is the IO years plus the time the payment needs, at most `maturity_years` in total.
 
 ## Key constraints
 
@@ -57,7 +57,7 @@ All monetary values in the engine are `Decimal`. Never use `float` for money. Th
 Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
 
 ### Strict input
-`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The MCP tool uses the same models; do not define the input a second time.
+`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.

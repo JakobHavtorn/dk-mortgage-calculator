@@ -432,6 +432,9 @@ function loanPaymentRows(loan) {
   if (loan.monthly_ydelse_with_afdrag_before_tax !== null) {
     html += row('Ydelse f.s. fra år ' + (loan.interest_only_years + 1) + ', når afdrag begynder, ' + name, fmtDKK(loan.monthly_ydelse_with_afdrag_before_tax) + ' kr./md');
   }
+  if (loan.fixed_monthly_ydelse !== null) {
+    html += row('Fast ydelse før bidrag, ' + name, fmtDKK(loan.fixed_monthly_ydelse) + ' kr./md');
+  }
   if (loan.actual_maturity_years !== null) {
     html += row('Løbetid, ' + name, Number(loan.actual_maturity_years).toLocaleString('da-DK') + ' år');
   }

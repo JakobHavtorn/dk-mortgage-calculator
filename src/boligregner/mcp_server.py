@@ -92,6 +92,8 @@ def calculate_mortgage(
         the amount per payment, ``payments_per_year`` times a year. Both are the
         first payment. For a loan with afdragsfrihed,
         ``monthly_ydelse_with_afdrag_before_tax`` is the amount once afdrag starts.
+        For a T-lån, ``fixed_monthly_ydelse`` is the actual payment: higher than the
+        input if that was too low to pay off the loan within ``maturity_years``.
     """
     if preset is not None and preset not in PRESETS:
         raise ToolError(
