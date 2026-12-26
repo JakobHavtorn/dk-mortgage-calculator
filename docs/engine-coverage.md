@@ -55,8 +55,8 @@ mortgage system; this document tracks the engine's scope.
 | CITA day-count + compounding (horizon only) | `_cita_rate_adjustment()` — ACT/360→ACT/365 + quarterly compounding | ✅ Implemented (PR #37, horizon path only; ÅOP path intentionally unchanged) |
 | Bond price at redemption | `_bond_price_with_option()` — pull-to-par model | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
-| Issue costs (pct or nominal) | `issue_costs_pct` or `issue_costs_nominal` | ✅ Implemented |
-| Custom redemption price | `redemption_price` on `LoanSpec` | ✅ Implemented |
+| Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
+| Custom redemption price | `indfrielseskurs` on `LoanSpec` | ✅ Implemented |
 
 ## Calculation assumptions
 
@@ -84,7 +84,7 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 - The limit applies to the interest + bidrag of all loans in an alternative together.
 - Each loan gets a share of the tax value in proportion to its interest + bidrag, so the loans add up to the alternative.
 - A year is 12 months from the start date, not a calendar year.
-- `monthly_ydelse_after_tax`, `monthly_ydelse_start` and `monthly_ydelse_slut` are per month. They test 12 × the interest + bidrag in them against the limit.
+- `monthly_ydelse_after_tax`, `monthly_ydelse_start_after_tax` and `monthly_ydelse_end_after_tax` are per month. They test 12 × the interest + bidrag in them against the limit.
 - The engine knows no other capital income. If other loans use part of the limit, the result is too optimistic.
 - With a limit, after-tax results are not proportional to the loan amount.
 
@@ -99,7 +99,7 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 | **Konvertering** (conversion) | Replacing an existing fixed-rate loan with a new one at a different coupon. The engine computes new loans from scratch, not conversions from an existing loan. |
 | **Omlægning** (refinancing) | Replacing an existing loan with new alternatives. Same gap as konvertering — no "existing loan" input. |
 | **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. See `docs/market-data-sources.md` for the planned lookup layer. |
-| **Daily bond prices** | The engine uses a static `price` on `LoanSpec`. No live market data fetching. See `docs/market-data-plan.md`. |
+| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. No live market data fetching. See `docs/market-data-plan.md`. |
 | **Two-layer financing** (tolagsbelåning) | Historical (2013–2014). RO bonds are no longer used. The engine supports multi-component loans but does not model the SDO/RO split specifically. |
 | **Friværdi** (equity) | The guide computes equity as property value − remaining debt. The engine reports `restgæld` (remaining debt) but does not take property value as input for equity calculation (only for LTV split). |
 | **Capital gains tax on cash loans** | boligregner.dk taxes the gain when a cash loan is redeemed below issue price (typically after a rate rise). The engine does not add this tax to the redemption amount. |

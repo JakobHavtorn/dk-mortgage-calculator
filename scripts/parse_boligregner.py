@@ -150,11 +150,11 @@ def parse_overview(tables: list[list[list[str]]]) -> dict[str, Any]:
         elif "obligationshovedstol" in key_norm:
             overview["obligationshovedstol"] = _parse_danish_number(val)
         elif "optagelseskurs" in key_norm:
-            overview["price"] = _parse_danish_number(val)
+            overview["kurs"] = _parse_danish_number(val)
         elif "kursværdi" in key_norm or "kursvaerdi" in key_norm:
             overview["kursvaerdi"] = _parse_danish_number(val)
         elif "etableringsomk" in key_norm and "samlet" not in key_norm:
-            overview["issue_costs_nominal"] = _parse_danish_number(val)
+            overview["udstedelsesomkostninger_kr"] = _parse_danish_number(val)
         elif "faktisk provenu" in key_norm:
             overview["faktisk_provenu"] = _parse_danish_number(val)
         elif "åop" in key_norm and "før" in key_norm:
@@ -339,7 +339,7 @@ def parse_result_set(html_dir: Path) -> dict[str, Any]:
             loan_type = ov.get("loan_type", "unknown")
             print(
                 f"  Page {i}: {loan_type} — rente={ov.get('rate', '?')}, "
-                f"kurs={ov.get('price', '?')}, bidrag={ov.get('bidragssats', '?')}",
+                f"kurs={ov.get('kurs', '?')}, bidrag={ov.get('bidragssats', '?')}",
                 file=sys.stderr,
             )
         except Exception as e:
@@ -371,13 +371,13 @@ def _build_summary(pages: dict[int, Any]) -> list[dict[str, Any]]:
             "loan_type": ov.get("loan_type"),
             "loan_type_raw": ov.get("loan_type_raw"),
             "rate": ov.get("rate"),
-            "price": ov.get("price"),
+            "kurs": ov.get("kurs"),
             "maturity_years": ov.get("maturity_years"),
             "bidragssats": ov.get("bidragssats"),
             "hovedstol": ov.get("hovedstol"),
             "obligationshovedstol": ov.get("obligationshovedstol"),
             "kursvaerdi": ov.get("kursvaerdi"),
-            "issue_costs_nominal": ov.get("issue_costs_nominal"),
+            "udstedelsesomkostninger_kr": ov.get("udstedelsesomkostninger_kr"),
             "desired_provenu": inp.get("desired_provenu"),
             "faktisk_provenu": ov.get("faktisk_provenu"),
             "aop_before_tax": ov.get("aop_before_tax"),

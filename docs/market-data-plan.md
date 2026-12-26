@@ -137,7 +137,7 @@ class MarketRates(BaseModel):
     # Nominal rates (LoanSpec.rate)
     nominal_rates: NominalRates = Field(default_factory=NominalRates)
     fixed_coupon_rate: Decimal | None = None
-    # Bond prices (LoanSpec.price) — FIXED only; flexlån always 100
+    # Bond prices (LoanSpec.kurs) — FIXED only; flexlån always 100
     fixed_bond_price: Decimal | None = None
     # Reference rates (LoanSpec.reference_rate)
     reference_rates: ReferenceRates = Field(default_factory=ReferenceRates)
@@ -164,7 +164,7 @@ class DSTRates(BaseModel):
 
 class NordeaBondPrices(BaseModel):
     """Bond prices from Nordea's '500.000' page.
-    Fixed kurs maps to LoanSpec.price; F3/F5 kurs are underlying bond prices (not LoanSpec.price for flexlån)."""
+    Fixed kurs maps to LoanSpec.kurs; F3/F5 kurs are underlying bond prices (not LoanSpec.kurs for flexlån)."""
     fixed_coupon: Decimal | None = None
     fixed_kurs: Decimal | None = None
     f3_kontantrente: Decimal | None = None  # Reference only
@@ -397,15 +397,15 @@ One new sync tool `get_market_rates` (described above). No changes to existing t
 | `rate` (F5) | RD.dk renteudvikling | `_fetch_rd_nominal_rates()` | 0.0266 (2.66% Apr 2026) |
 | `rate` (FIXED) | Nordea "500.000" page coupon, or Finans Danmark proxy | `_fetch_nordea_bond_prices()` | 0.04 (4.00% Oct 2026) |
 | `rate` (T-lån) | Not sourced — uses underlying flexlån rate (typically F5) | — | User/config input; T-lån is an F-loan with fixed ydelse, not a separate rate product |
-| `price` (FIXED) | Nordea "500.000" page kurs | `_fetch_nordea_bond_prices()` | 95.45 (Oct 2026) |
-| `price` (F1/F3/F5) | Hardcoded 100 (par) | — | Flexlån always trade at par |
+| `kurs` (FIXED) | Nordea "500.000" page kurs | `_fetch_nordea_bond_prices()` | 95.45 (Oct 2026) |
+| `kurs` (F1/F3/F5) | Hardcoded 100 (par) | — | Flexlån always trade at par |
 | `bidragssats` | Mybanker.dk | `_fetch_mybanker_bidragssatser()` | Per LTV × loan type × afdragsfrihed |
 | `reference_rate` (CIBOR) | Jyske Bank referencerenter | `_fetch_jyske_reference_rates()` | 0.0227 (CIBOR 3M, Jun 2026) |
 | `reference_rate` (CITA) | Jyske Bank referencerenter | `_fetch_jyske_reference_rates()` | 0.018743 (CITA 3M, Jul 2026) |
 | `reference_rate` (DESTR) | DST Statbank DNRENTD | `_fetch_destr_rate()` | 0.02033 (Sep 30 2026) |
 | `margin` | Stays hardcoded (0.0025) | — | Institute-specific, no public source |
 | Bank `rate` | ECB MIR API | `_fetch_ecb_bank_rate()` | 0.0403 (4.03% Aug 2026) |
-| `issue_costs_pct` | Stays hardcoded | — | No public API; institute-specific |
+| `udstedelsesomkostninger_pct` | Stays hardcoded | — | No public API; institute-specific |
 
 T-lån rate note: T-lån is an F-loan variant — fixed monthly ydelse with variable duration
 instead of fixed duration and variable ydelse. It uses the same underlying flexlån rate

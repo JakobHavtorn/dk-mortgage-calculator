@@ -8,6 +8,32 @@ last_updated: 2026-12-26
 
 A distilled reference for Danish mortgage concepts. All monetary examples are illustrative.
 
+## Names in the code
+
+The code uses the Danish mortgage terms, so it can be compared directly with boligregner.dk, bank documents and tax rules. General words are English. ASCII spelling: æ = `ae`, ø = `oe`, å = `aa`.
+
+| Name | Danish | Meaning |
+|---|---|---|
+| `provenu` | provenu | Net cash the borrower wants from the loan |
+| `kontant` | kontant | Net cash the calculated loan pays out |
+| `hovedstol` | hovedstol | Loan principal at the start |
+| `obligationshovedstol` | obligationshovedstol | Face value of the bonds behind a kontantlån |
+| `kurs` | kurs | Bond price at the start, in percent of par |
+| `gns_kurs` | gennemsnitlig kurs | Average `kurs` of the loans in an alternative |
+| `kursvaerdi` | kursværdi | Market value of the loan: `hovedstol` × `kurs` / 100, or `hovedstol` for a kontantlån |
+| `udstedelsesomkostninger` | udstedelsesomkostninger | Costs to issue the loan, in kr. As input: `_kr` for an amount, `_pct` for a fraction of `hovedstol` (0.0177 = 1.77%) |
+| `bidrag`, `bidragssats` | bidrag, bidragssats | Yearly fee to the mortgage institution, in kr. and as a fraction of `hovedstol` |
+| `rente` | rente | Interest in kr., without `bidrag`. A percentage is always a `rate` |
+| `afdrag` | afdrag | Repayment of principal |
+| `ydelse` | ydelse | Payment: `rente` + `bidrag` + `afdrag`. `monthly_ydelse_*` is per month |
+| `terminsydelse` | terminsydelse | The `ydelse` the borrower pays each time, for example per quarter |
+| `restgaeld` | restgæld | Remaining debt |
+| `indfrielse` | indfrielse | Amount to repay the loan early |
+| `indfrielseskurs` | indfrielseskurs | Bond price at repayment, in percent of par |
+| `periodeomkostning` | periodeomkostning | Total cost over the horizon, see [Period cost](#period-cost) |
+| `aap` | ÅOP | Annual percentage rate of all costs |
+| `ejendomsvaerdi`, `ejendomstype` | ejendomsværdi, ejendomstype | Property value and type; they set the realkredit limit |
+
 ## Calculation assumptions
 
 ### Horizon period

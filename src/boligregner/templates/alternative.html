@@ -441,7 +441,7 @@ function renderPage(result, sched) {
   html += row('Hovedstol', fmtDKK(alt.total_hovedstol) + ' kr.');
   html += row('Gns. kurs', Number(alt.gns_kurs).toFixed(2).replace('.', ','));
   html += row('Kursværdi', fmtDKK(alt.total_kursvaerdi) + ' kr.');
-  html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostning) + ' kr.');
+  html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostninger) + ' kr.');
   html += row('Kontant', fmtDKK(alt.total_kontant) + ' kr.');
   html += row('Ydelse f.s.', fmtDKK(alt.monthly_ydelse_before_tax) + ' kr./md');
   html += row('Ydelse e.s.', fmtDKK(alt.monthly_ydelse_after_tax) + ' kr./md');
@@ -453,22 +453,21 @@ function renderPage(result, sched) {
   // ── Section 2: Horisontberegning ──
   const horizonYears = currentInput ? currentInput.horizon_years : 5;
   html += '<h2>Horisontberegning efter ' + escapeHtml(horizonYears) + ' år</h2>';
-  const ha = result.horizon_analyses[ALT_INDEX];
-  if (ha) {
+  if (alt.scenarios.length) {
     html += '<div class="card"><table><thead><tr>';
     html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
-    ha.scenarios.forEach((sc) => {
+    alt.scenarios.forEach((sc) => {
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_slut) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.rente_and_bidrag_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.ydelse_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
-      html += '<td class="num">' + Number(sc.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
+      html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
       html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.periodeomkostning) + '</td>';
       html += '</tr>';

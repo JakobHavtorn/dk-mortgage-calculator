@@ -90,7 +90,7 @@ def _case_summary_rows(case: dict) -> list[SummaryRow]:
         type_label = f"{type_label}+bank"
 
     rate_str = f"{float(comps[0].rate) * 100:.2f}%"
-    price_str = f"{float(comps[0].price):.2f}" if comps[0].price != 100 else "par"
+    price_str = f"{float(comps[0].kurs):.2f}" if comps[0].kurs != 100 else "par"
     provenu_str = f"{int(inp.desired_provenu):,}"
     maturity_str = f"{comps[0].maturity_years}y"
     date_str = inp.start_date.strftime("%Y-%m-%d")
@@ -168,10 +168,10 @@ def _rows_for_case(case: dict) -> list[Row]:
                 (
                     cid,
                     "Horizon rente",
-                    _money(row.rente_total),
+                    _money(row.rente_and_bidrag_total_after_tax),
                     _money(h0["rente"]),
-                    _abs_money(row.rente_total, h0["rente"]),
-                    _rel_diff(row.rente_total, h0["rente"]),
+                    _abs_money(row.rente_and_bidrag_total_after_tax, h0["rente"]),
+                    _rel_diff(row.rente_and_bidrag_total_after_tax, h0["rente"]),
                 )
             )
         if "afdrag" in h0:
@@ -190,10 +190,10 @@ def _rows_for_case(case: dict) -> list[Row]:
                 (
                     cid,
                     "Horizon ydelse",
-                    _money(row.ydelse_total),
+                    _money(row.ydelse_total_after_tax),
                     _money(h0["ydelse"]),
-                    _abs_money(row.ydelse_total, h0["ydelse"]),
-                    _rel_diff(row.ydelse_total, h0["ydelse"]),
+                    _abs_money(row.ydelse_total_after_tax, h0["ydelse"]),
+                    _rel_diff(row.ydelse_total_after_tax, h0["ydelse"]),
                 )
             )
         if "restgaeld" in h0:
@@ -208,11 +208,11 @@ def _rows_for_case(case: dict) -> list[Row]:
                 )
             )
 
-    gns_refs = exp.get("horizon_gns_kurs")
+    gns_refs = exp.get("horizon_indfrielseskurs")
     if gns_refs:
         for shock, expected_kurs in gns_refs.items():
             row = _horizon_row(result, 0, shock)
-            actual_kurs = row.gns_kurs
+            actual_kurs = row.indfrielseskurs
             shock_label = f"{int(float(shock) * 100):+d}%"
             metric = f"Gns.kurs ({shock_label})"
             rows.append(

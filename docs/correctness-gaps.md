@@ -242,9 +242,9 @@ kontantlån. `fixed_1pct_6m` (price 64.03) matches with ydelse −0.02%,
 
 ### Bidrag tax treatment (RESOLVED in #24)
 
-All bidrag is tax-deductible: `rente_total` is `(interest + bidrag) *
+All bidrag is tax-deductible: `rente_and_bidrag_total_after_tax` is `(interest + bidrag) *
 (1 - tax_rate)` for all loan types, with `tax_deduction="flat"`. Since #40, `monthly_ydelse_after_tax`,
-`monthly_ydelse_start` and `monthly_ydelse_slut` deduct bidrag too. No reference case
+`monthly_ydelse_start_after_tax` and `monthly_ydelse_end_after_tax` deduct bidrag too. No reference case
 holds an after-tax ydelse, so that part has no measured deviation.
 
 ### Yearly limit for the tax deduction (deliberate difference, #40)

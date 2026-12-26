@@ -31,7 +31,7 @@ All realkredit loans fall into two classes:
   `obligationshovedstol` (the nominal bond amount) is tracked separately for bond
   pricing and redemption. `kursvaerdi = hovedstol` (at par).
 - **Obligationslån** (FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
-  `round_up_1000(provenu / (kurs/100 - issue_costs_pct))`. The standard derivation.
+  `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
 
 Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
@@ -52,6 +52,9 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 ### Monetary values
 All monetary values in the engine are `Decimal`. Never use `float` for money. The `decimal` module's `ln()` and `ROUND_CEILING` are used for precision-critical calculations like `_solve_for_n()`.
+
+### Names
+Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
