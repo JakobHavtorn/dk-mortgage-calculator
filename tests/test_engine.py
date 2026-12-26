@@ -162,13 +162,13 @@ class TestCalculatePreset:
             assert shocks == [Decimal("-0.02"), Decimal(0), Decimal("0.02")]
 
     def test_horizon_rate_shock_affects_ydelse(self, result):
-        """For DESTR (Alt 1), +2% shock should raise ydelse_slut vs start."""
+        """For DESTR (Alt 1), +2% shock should raise monthly_ydelse_slut vs start."""
         alt1_ha = result.horizon_analyses[0]
         for row in alt1_ha.scenarios:
             if row.rate_shock == Decimal("0.02"):
-                assert row.ydelse_slut > row.ydelse_start
+                assert row.monthly_ydelse_slut > row.monthly_ydelse_start
             if row.rate_shock == Decimal("-0.02"):
-                assert row.ydelse_slut < row.ydelse_start
+                assert row.monthly_ydelse_slut < row.monthly_ydelse_start
 
     def test_periodeomkostning_flexlaan_positive(self, result):
         """DESTR & F1 periodeomkostninger should be positive (no price-gain from rate shock)."""
@@ -226,7 +226,7 @@ def _make_single_alt(
     issue_pct: Decimal = Decimal("0.0177"),
     bidrag: Decimal = Decimal("0.006"),
     interest_only_years: int = 0,
-    fixed_ydelse: Decimal | None = None,
+    fixed_monthly_ydelse: Decimal | None = None,
 ) -> CalculatorInput:
     """Build a minimal single-component CalculatorInput for testing."""
     return CalculatorInput(
@@ -247,7 +247,7 @@ def _make_single_alt(
                         issue_costs_pct=issue_pct,
                         bidragssats=bidrag,
                         interest_only_years=interest_only_years,
-                        fixed_ydelse=fixed_ydelse,
+                        fixed_monthly_ydelse=fixed_monthly_ydelse,
                         payments_per_year=12,
                     ),
                 ],
@@ -284,8 +284,8 @@ class TestAfdragsfrihed:
         std_input = _make_single_alt(interest_only_years=0)
         io_result = calculate(io_input)
         std_result = calculate(std_input)
-        io_ydelse = io_result.alternatives[0].ydelse_before_tax
-        std_ydelse = std_result.alternatives[0].ydelse_before_tax
+        io_ydelse = io_result.alternatives[0].monthly_ydelse_before_tax
+        std_ydelse = std_result.alternatives[0].monthly_ydelse_before_tax
         assert io_ydelse > std_ydelse, (
             f"IO ydelse {io_ydelse} should be > std {std_ydelse}"
         )
@@ -329,8 +329,8 @@ class TestAfdragsfrihed:
         std_result = calculate(std_input)
         no_io_result = calculate(no_io_input)
         assert (
-            std_result.alternatives[0].ydelse_before_tax
-            == no_io_result.alternatives[0].ydelse_before_tax
+            std_result.alternatives[0].monthly_ydelse_before_tax
+            == no_io_result.alternatives[0].monthly_ydelse_before_tax
         )
         assert (
             std_result.alternatives[0].aap_before_tax
@@ -348,23 +348,26 @@ class TestTLån:
     """Tests for the T-lån (fixed payment, variable duration) feature."""
 
     def test_fixed_ydelse(self):
-        """T-lån ydelse_before_tax equals fixed_ydelse + bidrag charge."""
+        """T-lån monthly_ydelse_before_tax equals fixed_monthly_ydelse + bidrag charge."""
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(9900),
         )
         result = calculate(inp)
         hovedstol = Decimal(2546000)
         bidrag_charge = Decimal("0.006") * hovedstol / Decimal(12)
-        assert result.alternatives[0].ydelse_before_tax == Decimal(9900) + bidrag_charge
+        assert (
+            result.alternatives[0].monthly_ydelse_before_tax
+            == Decimal(9900) + bidrag_charge
+        )
 
     def test_duration_extends_with_rate_shock(self):
         """At +2% shock, restgæld after horizon is HIGHER than at 0% (slower amortization)."""
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(9900),
         )
         result = calculate(inp)
         ha = result.horizon_analyses[0]
@@ -379,7 +382,7 @@ class TestTLån:
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(9900),
         )
         result = calculate(inp)
         ha = result.horizon_analyses[0]
@@ -391,26 +394,26 @@ class TestTLån:
 
     def test_ydelse_unchanged_by_shock(self):
         """For T-lån, the before-tax ydelse is fixed and doesn't change with rate shock.
-        The after-tax ydelse_slut differs from ydelse_start only because the interest
+        The after-tax monthly_ydelse_slut differs from monthly_ydelse_start only because the interest
         deduction changes with the rate — but the gross payment stays constant."""
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(9900),
         )
         result = calculate(inp)
         hovedstol = Decimal(2546000)
         bidrag_charge = Decimal("0.006") * hovedstol / Decimal(12)
         ydelse_bs = Decimal(9900) + bidrag_charge
-        # Before-tax ydelse in the summary should be fixed_ydelse + bidrag
-        assert result.alternatives[0].ydelse_before_tax == ydelse_bs
+        # Before-tax ydelse in the summary should be fixed_monthly_ydelse + bidrag
+        assert result.alternatives[0].monthly_ydelse_before_tax == ydelse_bs
         ha = result.horizon_analyses[0]
         for row in ha.scenarios:
-            assert row.ydelse_start < ydelse_bs, (
-                f"ydelse_start {row.ydelse_start} should be < {ydelse_bs} (after tax)"
+            assert row.monthly_ydelse_start < ydelse_bs, (
+                f"monthly_ydelse_start {row.monthly_ydelse_start} should be < {ydelse_bs} (after tax)"
             )
-            assert row.ydelse_slut < ydelse_bs, (
-                f"ydelse_slut {row.ydelse_slut} should be < {ydelse_bs} (after tax)"
+            assert row.monthly_ydelse_slut < ydelse_bs, (
+                f"monthly_ydelse_slut {row.monthly_ydelse_slut} should be < {ydelse_bs} (after tax)"
             )
 
     def test_solve_for_n(self):
@@ -446,7 +449,7 @@ def _make_ref_alt(
     maturity: int = 30,
     issue_pct: Decimal = Decimal("0.0177"),
     bidrag: Decimal = Decimal("0.006"),
-    fixed_ydelse: Decimal | None = None,
+    fixed_monthly_ydelse: Decimal | None = None,
     interest_only_years: int = 0,
 ) -> CalculatorInput:
     """Build a minimal single-component CalculatorInput for CITA/CIBOR/DESTR testing."""
@@ -471,7 +474,7 @@ def _make_ref_alt(
                         bidragssats=bidrag,
                         reference_rate=reference_rate,
                         margin=margin,
-                        fixed_ydelse=fixed_ydelse,
+                        fixed_monthly_ydelse=fixed_monthly_ydelse,
                         interest_only_years=interest_only_years,
                         payments_per_year=12,
                     ),
@@ -536,19 +539,21 @@ class TestCitaCiborDestr:
         result = calculate(inp)
         ha = result.horizon_analyses[0]
         by_shock = {row.rate_shock: row for row in ha.scenarios}
-        # At +2% shock, ydelse_slut should be higher than at 0%
+        # At +2% shock, monthly_ydelse_slut should be higher than at 0%
         assert (
-            by_shock[Decimal("0.02")].ydelse_slut > by_shock[Decimal(0)].ydelse_slut
+            by_shock[Decimal("0.02")].monthly_ydelse_slut
+            > by_shock[Decimal(0)].monthly_ydelse_slut
         ), (
-            f"+2% ydelse_slut {by_shock[Decimal('0.02')].ydelse_slut} should be > "
-            f"0% {by_shock[Decimal(0)].ydelse_slut}"
+            f"+2% monthly_ydelse_slut {by_shock[Decimal('0.02')].monthly_ydelse_slut} should be > "
+            f"0% {by_shock[Decimal(0)].monthly_ydelse_slut}"
         )
-        # At -2% shock, ydelse_slut should be lower than at 0%
+        # At -2% shock, monthly_ydelse_slut should be lower than at 0%
         assert (
-            by_shock[Decimal("-0.02")].ydelse_slut < by_shock[Decimal(0)].ydelse_slut
+            by_shock[Decimal("-0.02")].monthly_ydelse_slut
+            < by_shock[Decimal(0)].monthly_ydelse_slut
         ), (
-            f"-2% ydelse_slut {by_shock[Decimal('-0.02')].ydelse_slut} should be < "
-            f"0% {by_shock[Decimal(0)].ydelse_slut}"
+            f"-2% monthly_ydelse_slut {by_shock[Decimal('-0.02')].monthly_ydelse_slut} should be < "
+            f"0% {by_shock[Decimal(0)].monthly_ydelse_slut}"
         )
 
     def test_destr_daily_compounding(self):
@@ -1014,30 +1019,31 @@ class TestHorizonStructuralProperties:
             shocks = [s.rate_shock for s in ha.scenarios]
             assert shocks == _SHOCKS
 
-    # ── ydelse_start identical across all shocks (every alternative) ─
+    # ── monthly_ydelse_start identical across all shocks (every alternative) ─
 
     def test_ydelse_start_identical_across_shocks(self, result):
-        """ydelse_start must be the same for all rate shocks because the rate
+        """monthly_ydelse_start must be the same for all rate shocks because the rate
         change only takes effect after the period start."""
         for ha in result.horizon_analyses:
-            starts = [s.ydelse_start for s in ha.scenarios]
+            starts = [s.monthly_ydelse_start for s in ha.scenarios]
             assert starts[0] == starts[1] == starts[2], (
-                f"ydelse_start differs across shocks for {ha.alternative_label}: {starts}"
+                f"monthly_ydelse_start differs across shocks for {ha.alternative_label}: {starts}"
             )
 
     # ── Flexlån alternatives (indices 0 and 1): variable-rate properties ─
 
     def test_flexlaan_ydelse_slut_ordering(self, result):
-        """For flexlån, ydelse_slut must order: -2% < 0% < +2%."""
+        """For flexlån, monthly_ydelse_slut must order: -2% < 0% < +2%."""
         for i in (0, 1):
             ha = result.horizon_analyses[i]
             by_shock = {s.rate_shock: s for s in ha.scenarios}
             assert (
-                by_shock[Decimal("-0.02")].ydelse_slut
-                < by_shock[Decimal(0)].ydelse_slut
+                by_shock[Decimal("-0.02")].monthly_ydelse_slut
+                < by_shock[Decimal(0)].monthly_ydelse_slut
             )
             assert (
-                by_shock[Decimal(0)].ydelse_slut < by_shock[Decimal("0.02")].ydelse_slut
+                by_shock[Decimal(0)].monthly_ydelse_slut
+                < by_shock[Decimal("0.02")].monthly_ydelse_slut
             )
 
     def test_flexlaan_restgaeld_ordering(self, result):
@@ -1078,11 +1084,11 @@ class TestHorizonStructuralProperties:
     # ── Fixed-rate alternative (index 2): rate-invariant properties ──
 
     def test_fixed_ydelse_slut_same_across_shocks(self, result):
-        """Fixed-rate ydelse_slut must be identical across all shocks."""
+        """Fixed-rate monthly_ydelse_slut must be identical across all shocks."""
         ha = result.horizon_analyses[2]
-        slut = [s.ydelse_slut for s in ha.scenarios]
+        slut = [s.monthly_ydelse_slut for s in ha.scenarios]
         assert slut[0] == slut[1] == slut[2], (
-            f"Fixed-rate ydelse_slut differs across shocks: {slut}"
+            f"Fixed-rate monthly_ydelse_slut differs across shocks: {slut}"
         )
 
     def test_fixed_rente_total_same_across_shocks(self, result):
@@ -1247,20 +1253,6 @@ class TestAmortizationScheduleInvariants:
 # parametrized test methods auto-generate test IDs for every (case × metric).
 
 
-def _monthly_equiv_ydelse(alt, component_ppys):
-    """Convert per-period ydelse to monthly-equivalent.
-
-    Realkredit pays quarterly (ppy=4), bank pays monthly (ppy=12).
-    The AlternativeSummary.ydelse_before_tax is the sum of per-period
-    ydelse across components — mixing quarterly and monthly. This helper
-    converts each component's per-period ydelse to monthly, then sums.
-    """
-    return sum(
-        comp.ydelse_before_tax * Decimal(ppy) / Decimal(12)
-        for comp, ppy in zip(alt.components, component_ppys)
-    )
-
-
 def _effective_aap(alt, aap_ppy):
     """Convert nominal annual ÅOP to effective annual rate.
 
@@ -1313,7 +1305,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),  # exact
@@ -1379,7 +1370,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2716000),
@@ -1446,7 +1436,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2547000),  # exact
@@ -1514,7 +1503,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6605000),  # exact
@@ -1581,7 +1569,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6651000),
@@ -1634,7 +1621,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6601000),
@@ -1688,7 +1674,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
@@ -1754,7 +1739,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
@@ -1820,7 +1804,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
@@ -1886,7 +1869,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2686000),  # ~2 000 kr off (rounding)
@@ -1936,7 +1918,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
@@ -1986,7 +1967,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
@@ -2036,7 +2016,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
@@ -2086,7 +2065,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2705000),
@@ -2136,7 +2114,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2705000),
@@ -2160,8 +2137,8 @@ REFERENCE_CASES: list[dict] = [
         },
     },
     # ── Samlet F1 T-lån, 21 år ──────────────────────────────────────
-    # T-lån: fixed monthly ydelse, variable duration.  PDF monthly ydelse
-    # converted to quarterly excluding bidrag.  ÅOP tolerance 1pp (bidrag
+    # T-lån: fixed ydelse, variable duration.  fixed_monthly_ydelse is the PDF
+    # monthly ydelse excluding bidrag.  ÅOP tolerance 1pp (bidrag
     # on declining balance approximates boligregner.dk's method).
     {
         "id": "apr2023_tlaan_21",
@@ -2183,14 +2160,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("77585.40"),
+                            fixed_monthly_ydelse=Decimal("25861.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),  # exact
@@ -2250,14 +2226,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("73418.40"),
+                            fixed_monthly_ydelse=Decimal("24472.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2291,14 +2266,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("71834.40"),
+                            fixed_monthly_ydelse=Decimal("23944.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2332,14 +2306,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("69818.40"),
+                            fixed_monthly_ydelse=Decimal("23272.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2373,14 +2346,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("68423.40"),
+                            fixed_monthly_ydelse=Decimal("22807.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2414,14 +2386,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("61202.40"),
+                            fixed_monthly_ydelse=Decimal("20400.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2465,7 +2436,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(3569000),
@@ -2525,7 +2495,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(3569000),
@@ -2585,7 +2554,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12219000),
@@ -2644,7 +2612,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2537000),
@@ -2712,7 +2679,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2543000),
@@ -2781,7 +2747,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12180000),
@@ -2841,7 +2806,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12187000),
@@ -2900,7 +2864,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),
@@ -2966,7 +2929,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),
@@ -3032,7 +2994,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2546000),
@@ -3099,7 +3060,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2546000),
@@ -3184,7 +3144,7 @@ class TestReferenceComparison:
             pytest.skip("no ydelse reference for this case")
         result = calculate(ref_case["input"])
         alt = result.alternatives[0]
-        actual = _monthly_equiv_ydelse(alt, ref_case["component_ppys"])
+        actual = alt.monthly_ydelse_before_tax
         expected = ref_case["expected"]["ydelse"]
         tol = ref_case["tol"]["ydelse"]
         assert abs(actual - expected) / expected < tol, (
@@ -3293,37 +3253,37 @@ class TestReferenceComparison:
                 f"should be within {tol:.0f}pp of {expected}"
             )
 
-    # ── Horizon 0% shock: ydelse_start ──────────────────────────
+    # ── Horizon 0% shock: monthly_ydelse_start ──────────────────────────
 
     @pytest.mark.parametrize("ref_case", _ref_case_params())
     def test_horizon_ydelse_start(self, ref_case):
         exp = ref_case["expected"].get("horizon_0pct", {})
         if "ydelse_start" not in exp:
-            pytest.skip("no horizon ydelse_start reference for this case")
+            pytest.skip("no horizon monthly_ydelse_start reference for this case")
         result = calculate(ref_case["input"])
         row = _horizon_row(result, 0, Decimal(0))
-        actual = row.ydelse_start
+        actual = row.monthly_ydelse_start
         expected = exp["ydelse_start"]
         tol = ref_case["tol"]["horizon_ydelse_start"]
         assert abs(actual - expected) / expected < tol, (
-            f"{ref_case['id']}: horizon ydelse_start {actual} should be within "
+            f"{ref_case['id']}: horizon monthly_ydelse_start {actual} should be within "
             f"{tol * 100}% of {expected}"
         )
 
-    # ── Horizon 0% shock: ydelse_slut ───────────────────────────
+    # ── Horizon 0% shock: monthly_ydelse_slut ───────────────────────────
 
     @pytest.mark.parametrize("ref_case", _ref_case_params())
     def test_horizon_ydelse_slut(self, ref_case):
         exp = ref_case["expected"].get("horizon_0pct", {})
         if "ydelse_slut" not in exp:
-            pytest.skip("no horizon ydelse_slut reference for this case")
+            pytest.skip("no horizon monthly_ydelse_slut reference for this case")
         result = calculate(ref_case["input"])
         row = _horizon_row(result, 0, Decimal(0))
-        actual = row.ydelse_slut
+        actual = row.monthly_ydelse_slut
         expected = exp["ydelse_slut"]
         tol = ref_case["tol"]["horizon_ydelse_slut"]
         assert abs(actual - expected) / expected < tol, (
-            f"{ref_case['id']}: horizon ydelse_slut {actual} should be within "
+            f"{ref_case['id']}: horizon monthly_ydelse_slut {actual} should be within "
             f"{tol * 100}% of {expected}"
         )
 
@@ -3571,7 +3531,9 @@ class TestTaxDeduction:
 
     @staticmethod
     def _tax_value(result_part) -> Decimal:
-        return result_part.ydelse_before_tax - result_part.ydelse_after_tax
+        return (
+            result_part.monthly_ydelse_before_tax - result_part.monthly_ydelse_after_tax
+        )
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
     @pytest.mark.parametrize(
@@ -3588,12 +3550,12 @@ class TestTaxDeduction:
         inp = self._input(self._loan(payments_per_year=ppy), **tax)
         result = calculate(inp)
         alt = result.alternatives[0]
-        assert round(self._tax_value(alt) * ppy, 6) == tax_value
+        assert round(self._tax_value(alt) * 12, 6) == tax_value
 
         after_tax_cost = 222500 - tax_value
         row = _horizon_row(result, 0, Decimal(0))
-        assert row.ydelse_start == alt.ydelse_after_tax
-        assert round(row.ydelse_slut * ppy, 6) == after_tax_cost
+        assert row.monthly_ydelse_start == alt.monthly_ydelse_after_tax
+        assert round(row.monthly_ydelse_slut * 12, 6) == after_tax_cost
         assert round(row.rente_total, 6) == 5 * after_tax_cost
 
         year = amortization_schedule(inp, 0).years[0]
@@ -3611,7 +3573,7 @@ class TestTaxDeduction:
         shocked = _horizon_row(result, 0, Decimal("0.02"))
         assert round(unchanged.rente_total, 6) == 5 * (89000 - 29904)
         assert round(shocked.rente_total, 6) == 5 * (129000 - 33600 - 7424)
-        assert round(shocked.ydelse_slut * 4, 6) == 129000 - 33600 - 7424
+        assert round(shocked.monthly_ydelse_slut * 12, 6) == 129000 - 33600 - 7424
 
     def test_limit_applies_to_each_year(self):
         """An amortizing loan that drops below the limit gets tax_rate from then on."""
@@ -3650,7 +3612,7 @@ class TestTaxDeduction:
         alt = calculate(
             self._input(self._loan(), tax_rate=Decimal("0.05"))
         ).alternatives[0]
-        assert round(self._tax_value(alt) * 4, 6) == 2500
+        assert round(self._tax_value(alt) * 12, 6) == 2500
 
     def test_two_loans_share_one_limit(self):
         """Realkredit 71,200 kr. (quarterly) + bank 54,000 kr. (monthly): each
@@ -3669,26 +3631,28 @@ class TestTaxDeduction:
         )
         result = calculate(inp)
         alt = result.alternatives[0]
-        realkredit, bank = (
-            self._tax_value(comp) * ppy for comp, ppy in zip(alt.components, (4, 12))
-        )
+        realkredit, bank = (self._tax_value(comp) * 12 for comp in alt.components)
         total = Decimal("33600") + Decimal("25200") * Decimal("0.256")
         assert round(realkredit + bank, 6) == total
         assert round(realkredit / bank, 6) == round(Decimal(71200) / 54000, 6)
-        assert alt.ydelse_after_tax == sum(c.ydelse_after_tax for c in alt.components)
+        assert alt.monthly_ydelse_after_tax == sum(
+            c.monthly_ydelse_after_tax for c in alt.components
+        )
         row = _horizon_row(result, 0, Decimal(0))
         assert round(row.rente_total, 6) == 5 * (125200 - total)
 
     def test_t_loan(self):
         """The fixed payment stays; only the tax value follows the limit."""
         loan = self._loan(
-            loan_type=LoanType.T, interest_only_years=0, fixed_ydelse=Decimal(80000)
+            loan_type=LoanType.T,
+            interest_only_years=0,
+            fixed_monthly_ydelse=Decimal(80000),
         )
         alt = calculate(
             self._input(loan, tax_deduction=TaxDeduction.COUPLE)
         ).alternatives[0]
-        assert alt.ydelse_before_tax == 80000 + Decimal(22500) / 4
-        assert round(self._tax_value(alt) * 4, 6) == 64960
+        assert alt.monthly_ydelse_before_tax == 80000 + Decimal(22500) / 12
+        assert round(self._tax_value(alt) * 12, 6) == 64960
 
     def test_mcp_tool_passes_the_choice_on(self):
         from boligregner.mcp_server import calculate_mortgage
@@ -3698,3 +3662,105 @@ class TestTaxDeduction:
             PRESETS["default"].model_copy(update={"tax_deduction": TaxDeduction.COUPLE})
         )
         assert result == expected.model_dump(mode="json")
+
+
+# ─── Payment period ──────────────────────────────────────────────────
+
+
+class TestMonthlyYdelse:
+    """Every ydelse is per month, whatever the loan's payments_per_year.
+
+    The invented loans are interest-only at 4% + 0.6% bidrag, so the after-tax
+    payment follows by hand: 1,200,000 kr. costs 55,200 kr. a year before tax.
+    """
+
+    @staticmethod
+    def _loan(ppy, share="1", **overrides) -> LoanSpec:
+        return LoanSpec(
+            **{
+                "component": LoanComponent.REALKREDIT,
+                "loan_type": LoanType.F1,
+                "rate": Decimal("0.04"),
+                "maturity_years": 30,
+                "bidragssats": Decimal("0.006"),
+                "payments_per_year": ppy,
+                "provenu_share": Decimal(share),
+                **overrides,
+            }
+        )
+
+    @staticmethod
+    def _input(*loans) -> CalculatorInput:
+        return CalculatorInput(
+            desired_provenu=Decimal(1_200_000),
+            start_date=date(2026, 1, 1),
+            tax_deduction=TaxDeduction.FLAT,
+            alternatives=[FinancingAlternative(label="A", components=list(loans))],
+        )
+
+    @pytest.mark.parametrize("ppy", [1, 4, 12])
+    def test_twelve_months_equal_first_year_of_schedule(self, ppy):
+        inp = self._input(self._loan(ppy))
+        alt = calculate(inp).alternatives[0]
+        year = amortization_schedule(inp, 0).years[0]
+        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(year.ydelse, 6)
+
+    @pytest.mark.parametrize("ppy", [1, 4, 12])
+    def test_horizon_payments_are_monthly(self, ppy):
+        inp = self._input(self._loan(ppy, interest_only_years=10))
+        row = _horizon_row(calculate(inp), 0, Decimal(0))
+        assert (
+            round(row.monthly_ydelse_slut, 6) == Decimal(55200) * Decimal("0.664") / 12
+        )
+
+    def test_quarterly_and_monthly_loan_add_up(self):
+        """Realkredit 960,000 kr. (quarterly) + bank 240,000 kr. (monthly)."""
+        inp = self._input(
+            self._loan(4, "0.8"),
+            self._loan(12, "0.2", component=LoanComponent.BANK, bidragssats=Decimal(0)),
+        )
+        result = calculate(inp)
+        alt = result.alternatives[0]
+        quarterly = _annuity_payment(Decimal(960_000), Decimal("0.01"), 120) + 1440
+        monthly = _annuity_payment(
+            Decimal(240_000), _monthly_rate(Decimal("0.04")), 360
+        )
+        assert round(alt.monthly_ydelse_before_tax, 6) == round(
+            quarterly / 3 + monthly, 6
+        )
+
+        year = amortization_schedule(inp, 0).years[0]
+        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(year.ydelse, 6)
+        # 44,160 kr. + 9,600 kr. interest + bidrag at the start of the year
+        tax_value = Decimal(53760) * Decimal("0.336") / 12
+        assert (
+            round(alt.monthly_ydelse_before_tax - alt.monthly_ydelse_after_tax, 6)
+            == tax_value
+        )
+        row = _horizon_row(result, 0, Decimal(0))
+        assert row.monthly_ydelse_start == alt.monthly_ydelse_after_tax
+
+    def test_fixed_ydelse_is_monthly(self):
+        """8,000 kr./md is 24,000 kr. a quarter, and bidrag is 600 kr./md."""
+        inp = self._input(
+            self._loan(4, loan_type=LoanType.T, fixed_monthly_ydelse=Decimal(8000))
+        )
+        alt = calculate(inp).alternatives[0]
+        assert alt.monthly_ydelse_before_tax == 8600
+        assert alt.components[0].terminsydelse == 3 * 8600
+        quarters = _solve_for_n(Decimal(1_200_000), Decimal("0.01"), Decimal(24000))
+        assert alt.components[0].actual_maturity_years == Decimal(quarters) / 4
+        assert amortization_schedule(inp, 0).years[0].ydelse == 12 * 8600
+
+    @pytest.mark.parametrize("ppy", [1, 4, 12])
+    def test_terminsydelse_is_the_amount_per_payment(self, ppy):
+        """Annuity of 1,200,000 kr. + bidrag of 7,200 kr. a year."""
+        loan = calculate(self._input(self._loan(ppy))).alternatives[0].components[0]
+        annuity = _annuity_payment(Decimal(1_200_000), Decimal("0.04") / ppy, 30 * ppy)
+        assert loan.payments_per_year == ppy
+        assert round(loan.terminsydelse, 6) == round(annuity + Decimal(7200) / ppy, 6)
+
+    def test_old_fixed_ydelse_name_is_rejected(self):
+        """The old field was per payment, so it must not pass silently."""
+        with pytest.raises(ValueError, match="requires fixed_monthly_ydelse"):
+            self._loan(4, loan_type=LoanType.T, fixed_ydelse=Decimal(24000))

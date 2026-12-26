@@ -7,7 +7,7 @@ An open-source Danish realkredit mortgage calculator with financing-alternative 
 Given a desired net cash amount (ønsket provenu) and a set of financing alternatives (e.g. F3 flexlån, F5 flexlån, 4% fixed-rate obligation, each combined with a bank loan), the calculator:
 
 1. **Derives hovedstol** — inverts the obligation price and issue costs to determine the gross loan principal needed to hit the desired net cash.
-2. **Computes ydelse** — level monthly payment (annuity) including coupon rate + bidragssats (administration fee).
+2. **Computes ydelse** — level payment (annuity) including coupon rate + bidragssats (administration fee), as an amount per month. Loans that pay quarterly are converted.
 3. **Computes ÅOP** — annual percentage rate of charge via IRR on the actual cash-flow stream (accounts for discount obligations correctly).
 4. **5-year horizon analysis** — amortizes each loan for the horizon period, applies rate shocks (−2%, 0%, +2%), and computes:
    - Total interest (after tax deduction at the Danish rentefradrag rate)

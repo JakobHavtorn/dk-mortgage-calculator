@@ -410,7 +410,7 @@ One new sync tool `get_market_rates` (described above). No changes to existing t
 T-lån rate note: T-lån is an F-loan variant — fixed monthly ydelse with variable duration
 instead of fixed duration and variable ydelse. It uses the same underlying flexlån rate
 (typically F5). The `rate` is a user/config input, not a separately sourced value.
-The `fixed_ydelse` also stays as user input.
+The `fixed_monthly_ydelse` also stays as user input.
 
 ## CIBOR/CITA/DESTR sourcing details
 

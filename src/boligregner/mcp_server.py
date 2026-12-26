@@ -347,7 +347,9 @@ def calculate_mortgage(
         The full calculation result: ``desired_provenu``, ``start_date``,
         ``horizon_date``, ``tax_rate``, ``tax_deduction``, ``alternatives`` (one
         summary per alternative), and ``horizon_analyses`` (one per alternative, each with
-        a scenario row per rate shock).
+        a scenario row per rate shock). ``monthly_ydelse_*`` are kr. per month,
+        also for loans that pay quarterly. ``terminsydelse`` on each loan is
+        the amount per payment, ``payments_per_year`` times a year.
     """
     # Validate the flat arguments through the Pydantic input model, which also
     # normalises aliases and applies range checks before we touch the engine.
