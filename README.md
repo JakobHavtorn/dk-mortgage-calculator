@@ -15,7 +15,7 @@ Given a desired net cash amount (ønsket provenu) and a set of financing alterna
    - Remaining debt (restgæld)
    - Redemption payoff (indfrielse)
    - Periodeomkostning — total cost of borrowing over the period vs. paying cash
-5. **Tax deduction** — applies the marginal tax rate (default 33.6%) to the interest portion.
+5. **Tax deduction** — applies the tax rate (default 33.6%) to interest and bidrag. Set `tax_deduction_limit` and `tax_rate_above_limit` to use a lower rate above a yearly limit, as Danish tax law does.
 
 ## Architecture
 
@@ -160,7 +160,7 @@ uv run pytest tests/ -v
 - **ÅOP**: Årlige omkostninger i procent — the effective annual cost rate including all fees.
 - **Periodeomkostning**: Total cost of borrowing over the horizon period (ydelse + indfrielse − provenu), after tax.
 - **Indfrielse**: Redemption payoff at the horizon date.
-- **Rentefradrag**: Tax deduction on interest payments (default 33.6% marginal tax rate).
+- **Rentefradrag**: Tax deduction on interest and bidrag (default 33.6%, optional lower rate above a yearly limit).
 - **Friværdi**: Equity — property value minus remaining debt.
 - **Konvertering**: Replacing an existing fixed-rate loan with a new one at a different coupon rate.
 - **Omlægning**: Refinancing — replacing an existing loan with new alternatives.

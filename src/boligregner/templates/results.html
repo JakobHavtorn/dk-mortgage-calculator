@@ -635,6 +635,8 @@ td.flash-down.cheapest, td.flash-up.cheapest { animation-duration: 1s; }
 <div class="form-field"><label>Egen udbetaling (kr.)</label><input id="f-savings" type="number" step="1000" min="0" placeholder="F.eks. 500000"></div>
 <div class="form-field"><label>Ønsket provenu (kr.)</label><input id="f-provenu" type="number" step="1000" min="0"></div>
 <div class="form-field"><label>Skatteprocent</label><input id="f-tax" type="number" step="0.001" min="0" max="1"></div>
+<div class="form-field"><label>Fradragsgrænse (kr./år) — valgfrit</label><input id="f-tax-limit" type="number" step="1000" min="0" placeholder="50000 enlig, 100000 ægtepar"></div>
+<div class="form-field"><label>Skatteprocent over grænsen</label><input id="f-tax-above" type="number" step="0.001" min="0" max="1" placeholder="F.eks. 0.256"></div>
 <div class="form-field"><label>Horisont (år)</label><input id="f-horizon" type="number" step="1" min="1" max="30"></div>
 <div class="form-field"><label>Startdato</label><input id="f-startdate" type="date"></div>
 </div>
@@ -855,6 +857,8 @@ function populateForm(input) {
   document.getElementById('f-savings').value = input._savings || '';
   document.getElementById('f-provenu').value = input.desired_provenu;
   document.getElementById('f-tax').value = input.tax_rate;
+  document.getElementById('f-tax-limit').value = input.tax_deduction_limit ?? '';
+  document.getElementById('f-tax-above').value = input.tax_rate_above_limit ?? '';
   document.getElementById('f-horizon').value = input.horizon_years;
   document.getElementById('f-startdate').value = input.start_date;
   document.getElementById('f-ejendomstype').value = input.ejendomstype || '';
@@ -1157,6 +1161,8 @@ function gatherFormInput() {
   input._savings = savings || '';
   input.desired_provenu = document.getElementById('f-provenu').value;
   input.tax_rate = document.getElementById('f-tax').value;
+  input.tax_deduction_limit = document.getElementById('f-tax-limit').value || null;
+  input.tax_rate_above_limit = document.getElementById('f-tax-above').value || null;
   input.horizon_years = parseInt(document.getElementById('f-horizon').value, 10);
   input.start_date = document.getElementById('f-startdate').value;
   const ejendomsvaerdi = parseFloat(document.getElementById('f-property-value').value);
@@ -1342,6 +1348,9 @@ async function renderResults(result) {
   html += metaItem('Startdato', result.start_date);
   html += metaItem('Horisontdato', result.horizon_date);
   html += metaItem('Skatteprocent', fmtPct(result.tax_rate));
+  if (result.tax_deduction_limit != null) {
+    html += metaItem('Over ' + fmtDKK(result.tax_deduction_limit) + ' kr./år', fmtPct(result.tax_rate_above_limit));
+  }
   html += '</div>';
 
   // overview table

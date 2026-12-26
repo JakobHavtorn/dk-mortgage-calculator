@@ -252,7 +252,24 @@ class CalculatorInput(BaseModel):
     )
     tax_rate: Decimal = Field(
         default=Decimal("0.336"),
-        description="Marginal skat (efter skat): 0.336 = 33,6% tax rate → interest deduction reduces cost by this fraction.",
+        description="Tax value of interest + bidrag (rentefradrag) as a fraction: "
+        "0.336 = 33,6%. Applies to every krone, or up to tax_deduction_limit "
+        "when that is set.",
+    )
+    tax_rate_above_limit: Decimal | None = Field(
+        default=None,
+        ge=Decimal(0),
+        le=Decimal(1),
+        description="Tax value of the interest + bidrag above tax_deduction_limit, "
+        "as a fraction. In Danish tax law this is tax_rate minus 0.08. "
+        "Set it together with tax_deduction_limit.",
+    )
+    tax_deduction_limit: Decimal | None = Field(
+        default=None,
+        ge=Decimal(0),
+        description="Interest + bidrag in kr. per year that get tax_rate, for all "
+        "loans of an alternative together: 50000 for one person, 100000 for a "
+        "married couple (personskatteloven § 11). None = no limit.",
     )
     rate_shocks: list[Decimal] = Field(
         default_factory=lambda: [Decimal("-0.02"), Decimal(0), Decimal("+0.02")],
@@ -270,6 +287,14 @@ class CalculatorInput(BaseModel):
         description="Ejendomstype determining the realkredit belåningsgrænse "
         "(LTV bracket). Required when ejendomsvaerdi is set.",
     )
+
+    @model_validator(mode="after")
+    def validate_tax_fields(self) -> CalculatorInput:
+        if (self.tax_rate_above_limit is None) != (self.tax_deduction_limit is None):
+            raise ValueError(
+                "tax_rate_above_limit and tax_deduction_limit must be set together"
+            )
+        return self
 
     @model_validator(mode="after")
     def validate_ejendom_fields(self) -> CalculatorInput:
@@ -297,7 +322,7 @@ class LoanComponentResult(BaseModel):
     udstedelsesomkostning: Decimal
     kontant: Decimal  # actual cash received
     ydelse_before_tax: Decimal  # monthly payment incl. afdrag+rente+bidrag
-    ydelse_after_tax: Decimal
+    ydelse_after_tax: Decimal  # less this loan's share of the tax value
     aap_before_tax: Decimal  # ÅOP før skat (annual cost in percent)
     interest_only_years: int = 0  # Years of afdragsfrihed (0 = standard annuity)
     actual_maturity_years: Decimal | None = (
@@ -353,6 +378,8 @@ class CalculatorResult(BaseModel):
     start_date: date
     horizon_date: date
     tax_rate: Decimal
+    tax_rate_above_limit: Decimal | None = None
+    tax_deduction_limit: Decimal | None = None
     alternatives: list[AlternativeSummary]
     horizon_analyses: list[HorizonAnalysis]
 
@@ -362,10 +389,12 @@ class AmortizationYear(BaseModel):
 
     year: int  # 1-based year number
     ydelse: Decimal  # total payment this year (12 months)
+    ydelse_after_tax: Decimal  # ydelse less the tax value of rente + bidrag
     rente: Decimal  # interest portion (before tax)
+    bidrag: Decimal  # administration fee (before tax)
     afdrag: Decimal  # principal portion
     restgaeld: Decimal  # remaining debt at end of year
-    rente_after_tax: Decimal  # interest after tax deduction
+    rente_after_tax: Decimal  # interest less its share of the tax value
 
 
 class AmortizationSchedule(BaseModel):

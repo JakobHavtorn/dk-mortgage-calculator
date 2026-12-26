@@ -437,7 +437,7 @@ function renderPage(result, sched) {
     html += '<td class="num">' + fmtDKK(y.afdrag) + '</td>';
     html += '<td class="num">' + fmtDKK(y.rente) + '</td>';
     html += '<td class="num">' + fmtDKK(y.ydelse) + '</td>';
-    html += '<td class="num">' + fmtDKK(y.rente_after_tax) + '</td>';
+    html += '<td class="num">' + fmtDKK(y.ydelse_after_tax) + '</td>';
     html += '</tr>';
   });
   html += '</tbody></table></div>';
@@ -461,7 +461,7 @@ function exportCSV() {
     Number(y.afdrag).toLocaleString('da-DK'),
     Number(y.rente).toLocaleString('da-DK'),
     Number(y.ydelse).toLocaleString('da-DK'),
-    Number(y.rente_after_tax).toLocaleString('da-DK'),
+    Number(y.ydelse_after_tax).toLocaleString('da-DK'),
   ].join(';'));
   const csv = headers.join(';') + '\n' + rows.join('\n');
   const blob = new Blob(['\uFEFF' + csv], {type: 'text/csv;charset=utf-8'});

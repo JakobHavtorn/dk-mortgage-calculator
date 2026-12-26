@@ -3496,3 +3496,159 @@ class TestReferenceOrdering:
         assert a[0] < a[1] < a[2], (
             f"ÅOP ordering should be F1 ({a[0]}) < F5 ({a[1]}) < fixed ({a[2]})"
         )
+
+
+# ─── Tax deduction (rentefradrag) with a yearly limit ────────────────
+
+
+class TestTaxDeduction:
+    """The invented 5,000,000 kr. loan at 4% with 0.45% bidrag is interest-only,
+    so every year of the first ten has 200,000 kr. interest and 22,500 kr.
+    bidrag. For a couple the tax value is
+    100,000 × 0.336 + 122,500 × 0.256 = 64,960 kr. per year.
+    """
+
+    COUPLE = {
+        "tax_rate_above_limit": Decimal("0.256"),
+        "tax_deduction_limit": Decimal(100000),
+    }
+
+    @staticmethod
+    def _loan(share="1", **overrides) -> LoanSpec:
+        return LoanSpec(
+            **{
+                "component": LoanComponent.REALKREDIT,
+                "loan_type": LoanType.F1,
+                "rate": Decimal("0.04"),
+                "maturity_years": 30,
+                "bidragssats": Decimal("0.0045"),
+                "interest_only_years": 10,
+                "provenu_share": Decimal(share),
+                **overrides,
+            }
+        )
+
+    @staticmethod
+    def _input(*loans, provenu=5_000_000, **tax) -> CalculatorInput:
+        return CalculatorInput(
+            desired_provenu=Decimal(provenu),
+            start_date=date(2026, 1, 1),
+            alternatives=[FinancingAlternative(label="A", components=list(loans))],
+            **tax,
+        )
+
+    @staticmethod
+    def _tax_value(result_part) -> Decimal:
+        return result_part.ydelse_before_tax - result_part.ydelse_after_tax
+
+    @pytest.mark.parametrize("ppy", [1, 4, 12])
+    def test_across_limit_matches_hand_arithmetic(self, ppy):
+        inp = self._input(self._loan(payments_per_year=ppy), **self.COUPLE)
+        result = calculate(inp)
+        alt = result.alternatives[0]
+        assert round(self._tax_value(alt) * ppy, 6) == 64960
+
+        after_tax_cost = 222500 - 64960
+        row = _horizon_row(result, 0, Decimal(0))
+        assert row.ydelse_start == alt.ydelse_after_tax
+        assert round(row.ydelse_slut * ppy, 6) == after_tax_cost
+        assert round(row.rente_total, 6) == 5 * after_tax_cost
+
+        year = amortization_schedule(inp, 0).years[0]
+        assert round(year.bidrag, 6) == 22500
+        assert round(year.ydelse_after_tax, 6) == after_tax_cost
+
+    def test_shock_moves_interest_across_limit(self):
+        """2,000,000 kr.: 89,000 kr. per year at 4%, 129,000 kr. at 6%."""
+        result = calculate(self._input(self._loan(), provenu=2_000_000, **self.COUPLE))
+        unchanged = _horizon_row(result, 0, Decimal(0))
+        shocked = _horizon_row(result, 0, Decimal("0.02"))
+        assert round(unchanged.rente_total, 6) == 5 * (89000 - 29904)
+        assert round(shocked.rente_total, 6) == 5 * (129000 - 33600 - 7424)
+        assert round(shocked.ydelse_slut * 4, 6) == 129000 - 33600 - 7424
+
+    def test_limit_applies_to_each_year(self):
+        """An amortizing loan that drops below the limit gets tax_rate from then on."""
+        inp = self._input(
+            self._loan(interest_only_years=0), provenu=2_500_000, **self.COUPLE
+        )
+        years = amortization_schedule(inp, 0).years
+        assert years[0].rente + years[0].bidrag > 100000
+        assert years[-1].rente + years[-1].bidrag < 100000
+        for y in years:
+            deductible = y.rente + y.bidrag
+            expected = deductible * Decimal("0.336") - max(
+                deductible - 100000, Decimal(0)
+            ) * Decimal("0.08")
+            assert round(y.ydelse - y.ydelse_after_tax, 6) == round(expected, 6)
+
+        row = _horizon_row(calculate(inp), 0, Decimal(0))
+        five_years = sum(y.ydelse_after_tax for y in years[:5])
+        assert round(row.ydelse_total, 6) == round(five_years, 6)
+
+    def test_below_limit_equals_no_limit(self):
+        loan = self._loan(interest_only_years=0)
+        limited = calculate(self._input(loan, provenu=2_000_000, **self.COUPLE))
+        flat = calculate(self._input(loan, provenu=2_000_000))
+        assert limited.alternatives == flat.alternatives
+        assert _horizon_row(limited, 0, Decimal(0)) == _horizon_row(flat, 0, Decimal(0))
+
+    def test_two_loans_share_one_limit(self):
+        """Realkredit 71,200 kr. (quarterly) + bank 54,000 kr. (monthly): each
+        loan is below the limit, together they are 25,200 kr. above it."""
+        inp = self._input(
+            self._loan("0.64"),
+            self._loan(
+                "0.36",
+                component=LoanComponent.BANK,
+                rate=Decimal("0.06"),
+                bidragssats=Decimal(0),
+                payments_per_year=12,
+            ),
+            provenu=2_500_000,
+            **self.COUPLE,
+        )
+        result = calculate(inp)
+        alt = result.alternatives[0]
+        realkredit, bank = (
+            self._tax_value(comp) * ppy for comp, ppy in zip(alt.components, (4, 12))
+        )
+        total = Decimal("33600") + Decimal("25200") * Decimal("0.256")
+        assert round(realkredit + bank, 6) == total
+        assert round(realkredit / bank, 6) == round(Decimal(71200) / 54000, 6)
+        assert alt.ydelse_after_tax == sum(c.ydelse_after_tax for c in alt.components)
+        row = _horizon_row(result, 0, Decimal(0))
+        assert round(row.rente_total, 6) == 5 * (125200 - total)
+
+    def test_t_loan(self):
+        """The fixed payment stays; only the tax value follows the limit."""
+        loan = self._loan(
+            loan_type=LoanType.T, interest_only_years=0, fixed_ydelse=Decimal(80000)
+        )
+        alt = calculate(self._input(loan, **self.COUPLE)).alternatives[0]
+        assert alt.ydelse_before_tax == 80000 + Decimal(22500) / 4
+        assert round(self._tax_value(alt) * 4, 6) == 64960
+
+    def test_default_deducts_bidrag_at_one_rate(self):
+        inp = self._input(self._loan())
+        alt = calculate(inp).alternatives[0]
+        assert self._tax_value(alt) * 4 == 222500 * Decimal("0.336")
+        year = amortization_schedule(inp, 0).years[0]
+        assert year.rente_after_tax == 200000 * (1 - Decimal("0.336"))
+
+    @pytest.mark.parametrize("field", list(COUPLE))
+    def test_limit_and_rate_above_belong_together(self, field):
+        with pytest.raises(ValueError, match="must be set together"):
+            self._input(self._loan(), **{field: self.COUPLE[field]})
+
+    def test_mcp_tool_passes_the_limit_on(self):
+        from boligregner.mcp_server import calculate_mortgage
+
+        limit = {"tax_rate_above_limit": 0.256, "tax_deduction_limit": 50000.0}
+        result = calculate_mortgage(preset="default", **limit)
+        expected = calculate(
+            PRESETS["default"].model_copy(
+                update={k: Decimal(str(v)) for k, v in limit.items()}
+            )
+        )
+        assert result == expected.model_dump(mode="json")

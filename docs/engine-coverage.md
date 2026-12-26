@@ -1,7 +1,7 @@
 ---
 status: active
 created_at: 2026-10-11
-last_updated: 2026-10-14
+last_updated: 2026-12-26
 ---
 
 # Engine Coverage
@@ -38,7 +38,8 @@ mortgage system; this document tracks the engine's scope.
 | ÅOP via IRR | `_aap()` — Newton-Raphson IRR on actual cash flows | ✅ |
 | Periodeomkostning | `_horizon_scenarios()` — ydelse + indfrielse − provenu after tax | ✅ |
 | 5-year horizon with rate shocks | `_horizon_scenarios()` — −2%, 0%, +2% scenarios | ✅ |
-| Tax deduction (rentefradrag) | Applied to interest + bidrag at marginal tax rate | ✅ |
+| Tax deduction (rentefradrag) | `_TaxRule` — interest + bidrag at `tax_rate`, in the first payment, the horizon and the amortization schedule | ✅ |
+| Yearly limit for the 8% nedslag | `tax_deduction_limit` + `tax_rate_above_limit` on `CalculatorInput`, off by default | ✅ |
 | Bidrag tax treatment | All bidrag is tax-deductible | ✅ |
 
 ## Loan features
@@ -64,8 +65,19 @@ Some assumptions that boligregner.dk hardcodes are parameterized in this engine:
 |---|---|---|
 | Horizon duration | Fixed 5 years | `horizon_years` on `CalculatorInput` (default 5) |
 | Rate shock scenarios | −1%, 0%, +2% | `rate_shocks` on `CalculatorInput` (default −2%, 0%, +2%) |
-| Tax rate | Fixed 33.6% | `tax_rate` on `CalculatorInput` (default 0.336) |
+| Tax rate | Fixed 33.6% of interest + bidrag, without a limit | `tax_rate` on `CalculatorInput` (default 0.336); set the yearly limit to follow the tax law |
 | Redemption price model | Scanrate OAS model | Pull-to-par `_bond_price_with_option()` capped at par + premium |
+
+### Yearly limit for the tax deduction
+
+`tax_rate` applies up to `tax_deduction_limit` kr. per year, and `tax_rate_above_limit` applies to the rest. See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-rentefradrag) for rates and sources.
+
+- The limit applies to the interest + bidrag of all loans in an alternative together.
+- Each loan gets a share of the tax value in proportion to its interest + bidrag, so the loans add up to the alternative.
+- A year is 12 months from the start date, not a calendar year.
+- `ydelse_after_tax`, `ydelse_start` and `ydelse_slut` annualize the interest + bidrag of one payment.
+- The engine knows no other capital income. Lower the limit when other loans use part of it.
+- With a limit, after-tax results are not proportional to the loan amount.
 
 ## Not implemented
 
