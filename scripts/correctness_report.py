@@ -89,7 +89,7 @@ def _case_summary_rows(case: dict) -> list[SummaryRow]:
     if n_comps > 1:
         type_label = f"{type_label}+bank"
 
-    rate_str = f"{float(comps[0].rate) * 100:.2f}%"
+    rate_str = f"{float(comps[0].nominal_rate) * 100:.2f}%"
     price_str = f"{float(comps[0].kurs):.2f}" if comps[0].kurs != 100 else "par"
     provenu_str = f"{int(inp.desired_provenu):,}"
     maturity_str = f"{comps[0].maturity_years}y"

@@ -56,6 +56,9 @@ All monetary values in the engine are `Decimal`. Never use `float` for money. Th
 ### Names
 Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
 
+### Strict input
+`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The MCP tool uses the same models; do not define the input a second time.
+
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
 

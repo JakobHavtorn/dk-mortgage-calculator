@@ -1,9 +1,11 @@
 """Engine tests — verify math against boligregner.dk reference data."""
 
+import asyncio
 from datetime import date
 from decimal import Decimal
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
 from boligregner import PRESETS, amortization_schedule, calculate
 from boligregner.engine import (
@@ -17,6 +19,7 @@ from boligregner.engine import (
     _rate_path,
     _solve_for_n,
 )
+from boligregner.mcp_server import mcp
 from boligregner.models import (
     CalculatorInput,
     FinancingAlternative,
@@ -503,7 +506,6 @@ def _make_ref_alt(
     loan_type: LoanType = LoanType.CIBOR,
     reference_rate: Decimal = Decimal("0.0320"),
     margin: Decimal = Decimal("0.0025"),
-    rate: Decimal | None = None,
     kurs: Decimal = Decimal(100),
     maturity: int = 30,
     issue_pct: Decimal = Decimal("0.0177"),
@@ -512,8 +514,6 @@ def _make_ref_alt(
     interest_only_years: int = 0,
 ) -> CalculatorInput:
     """Build a minimal single-component CalculatorInput for CITA/CIBOR/DESTR testing."""
-    if rate is None:
-        rate = reference_rate + margin
     return CalculatorInput(
         desired_provenu=Decimal(2500000),
         start_date=date(2026, 10, 2),
@@ -526,7 +526,6 @@ def _make_ref_alt(
                     LoanSpec(
                         component=LoanComponent.REALKREDIT,
                         loan_type=loan_type,
-                        rate=rate,
                         kurs=kurs,
                         maturity_years=maturity,
                         udstedelsesomkostninger_pct=issue_pct,
@@ -552,7 +551,6 @@ class TestCitaCiborDestr:
         spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
-            rate=Decimal("0.0345"),
             kurs=Decimal(100),
             maturity_years=30,
             udstedelsesomkostninger_pct=Decimal("0.0177"),
@@ -576,7 +574,6 @@ class TestCitaCiborDestr:
         spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
-            rate=Decimal("0.0345"),
             kurs=Decimal(100),
             maturity_years=30,
             udstedelsesomkostninger_pct=Decimal("0.0177"),
@@ -641,7 +638,6 @@ class TestCitaCiborDestr:
         cibor_spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
-            rate=ref + margin,
             kurs=Decimal(100),
             maturity_years=30,
             udstedelsesomkostninger_pct=Decimal("0.0177"),
@@ -652,7 +648,6 @@ class TestCitaCiborDestr:
         destr_spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.DESTR,
-            rate=ref + margin,
             kurs=Decimal(100),
             maturity_years=30,
             udstedelsesomkostninger_pct=Decimal("0.0177"),
@@ -677,7 +672,6 @@ class TestCitaCiborDestr:
         spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
-            rate=Decimal("0.0345"),
             kurs=Decimal(100),
             maturity_years=30,
             udstedelsesomkostninger_pct=Decimal("0.0177"),
@@ -695,7 +689,6 @@ class TestCitaCiborDestr:
             LoanSpec(
                 component=LoanComponent.REALKREDIT,
                 loan_type=LoanType.CIBOR,
-                rate=Decimal("0.0345"),
                 kurs=Decimal(100),
                 maturity_years=30,
                 udstedelsesomkostninger_pct=Decimal("0.0177"),
@@ -1679,7 +1672,6 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.CITA,
-                            rate=Decimal("0.0269"),
                             reference_rate=Decimal("0.0269"),
                             margin=Decimal("0"),
                             kurs=Decimal("100.13"),
@@ -2737,7 +2729,6 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.CITA,
-                            rate=Decimal("0.0269"),
                             reference_rate=Decimal("0.0269"),
                             margin=Decimal("0"),
                             kurs=Decimal("100.13"),
@@ -2804,7 +2795,6 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.CITA,
-                            rate=Decimal("0.0269"),
                             reference_rate=Decimal("0.0269"),
                             margin=Decimal("0"),
                             kurs=Decimal("100.13"),
@@ -3870,3 +3860,110 @@ class TestMonthlyYdelse:
         """A misspelled or old name must not fall back to a default."""
         with pytest.raises(ValueError, match="Extra inputs are not permitted"):
             self._loan(4, **{old_name: Decimal(1)})
+
+
+# ─── Strict input ────────────────────────────────────────────────────
+
+
+class TestStrictInput:
+    """Input that would give a wrong result without a warning is an error."""
+
+    @staticmethod
+    def _data(**loan) -> dict:
+        """The default preset as JSON, with changes to its first loan (DESTR)."""
+        data = PRESETS["default"].model_dump(mode="json")
+        data["alternatives"][0]["components"][0].update(loan)
+        return data
+
+    def test_preset_survives_json(self):
+        assert CalculatorInput.model_validate(self._data()) == PRESETS["default"]
+
+    @pytest.mark.parametrize("level", ["input", "alternative", "loan"])
+    def test_unknown_field(self, level):
+        data = self._data()
+        alternative = data["alternatives"][0]
+        target = {
+            "input": data,
+            "alternative": alternative,
+            "loan": alternative["components"][0],
+        }[level]
+        target["horizon_year"] = 20
+        with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+            CalculatorInput.model_validate(data)
+
+    @pytest.mark.parametrize(
+        "loan, message",
+        [
+            ({"provenu_share": "0.5"}, "must sum to 1, not 0.5"),
+            ({"provenu_share": "1.1"}, "must sum to 1, not 1.1"),
+            ({"udstedelsesomkostninger_kr": "1000"}, "not both"),
+            ({"rate": "0.034"}, "rate is not for DESTR"),
+            ({"margin": None}, "DESTR requires margin"),
+            (
+                {"loan_type": "f1", "reference_rate": None, "margin": None},
+                "F1 requires rate",
+            ),
+        ],
+    )
+    def test_contradictory_loan(self, loan, message):
+        with pytest.raises(ValueError, match=message):
+            CalculatorInput.model_validate(self._data(**loan))
+
+    def test_shares_with_a_float_rounding_error(self):
+        """The page calculates 1 - share in JavaScript, which gives such errors."""
+        data = self._data(provenu_share=str(1 - 0.9))
+        loans = data["alternatives"][0]["components"]
+        loans.append({**loans[0], "component": "bank", "provenu_share": "0.9"})
+        CalculatorInput.model_validate(data)
+
+
+class TestMcpTool:
+    @staticmethod
+    def _call(**arguments):
+        return asyncio.run(mcp.call_tool("calculate_mortgage", arguments))
+
+    @pytest.mark.parametrize(
+        "loan",
+        [
+            {"loan_type": "fixed", "rate": 0.04, "kurs": 94.52},
+            {"loan_type": "f1", "rate": 0.036, "interest_only_years": 10},
+            {"loan_type": "t", "rate": 0.036, "fixed_monthly_ydelse": 12000},
+            {"loan_type": "cita", "reference_rate": 0.0315, "margin": 0.0025},
+            {"loan_type": "cibor", "reference_rate": 0.0315, "margin": 0.0025},
+            {"loan_type": "destr", "reference_rate": 0.0315, "margin": 0.0025},
+        ],
+        ids=lambda loan: loan["loan_type"],
+    )
+    def test_same_result_as_the_engine(self, loan):
+        arguments = {
+            "desired_provenu": 2500000.0,
+            "start_date": "2026-10-02",
+            "alternatives": [
+                {
+                    "label": "A",
+                    "components": [
+                        {"component": "realkredit", "maturity_years": 30, **loan}
+                    ],
+                }
+            ],
+        }
+        expected = calculate(CalculatorInput.model_validate(arguments))
+        result = self._call(**arguments).structured_content
+        assert result == expected.model_dump(mode="json")
+
+    def test_argument_overrides_the_preset(self):
+        expected = calculate(PRESETS["default"].model_copy(update={"horizon_years": 7}))
+        result = self._call(preset="default", horizon_years=7).structured_content
+        assert result == expected.model_dump(mode="json")
+
+    @pytest.mark.parametrize(
+        "arguments, message",
+        [
+            ({"preset": "default", "horizon_year": 20}, "Extra inputs"),
+            ({"preset": "unknown"}, "Unknown preset"),
+            ({"desired_provenu": 2500000}, "Field required"),
+        ],
+    )
+    def test_mistake_is_an_error(self, arguments, message):
+        with pytest.raises(ToolError, match=message):
+            self._call(**arguments)

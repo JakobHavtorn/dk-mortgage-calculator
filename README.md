@@ -130,7 +130,7 @@ The calculator is also exposed as an MCP (Model Context Protocol) tool for AI ag
 uv run python -m boligregner.mcp_cli
 ```
 
-This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts either a preset name or full input parameters. Agents can use it to compute mortgage comparisons programmatically.
+This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Agents can use it to compute mortgage comparisons programmatically.
 
 ### Running tests
 

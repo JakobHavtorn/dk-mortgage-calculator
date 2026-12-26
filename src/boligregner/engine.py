@@ -24,6 +24,7 @@ from decimal import ROUND_CEILING, Decimal, getcontext
 
 from .models import (
     LTV_BRACKETS,
+    REFERENCE_RATE_TYPES,
     TAX_NEDSLAG,
     TAX_NEDSLAG_LIMITS,
     AlternativeSummary,
@@ -111,9 +112,9 @@ def _make_alt(
 def _make_realkredit_only_alt(
     label: str,
     realkredit_type: LoanType,
-    realkredit_rate: Decimal,
     realkredit_kurs: Decimal,
     udstedelsesomkostninger_pct: Decimal,
+    realkredit_rate: Decimal | None = None,
     realkredit_bidrag: Decimal = Decimal("0.006"),
     interest_only_years: int = 0,
     fixed_monthly_ydelse: Decimal | None = None,
@@ -159,7 +160,6 @@ PRESETS: dict[str, CalculatorInput] = {
             _make_realkredit_only_alt(
                 label="30 år DESTR",
                 realkredit_type=LoanType.DESTR,
-                realkredit_rate=Decimal("0.0340"),  # total = reference + margin
                 realkredit_kurs=Decimal(100),
                 udstedelsesomkostninger_pct=Decimal("0.0177"),
                 reference_rate=Decimal("0.0315"),
@@ -217,7 +217,7 @@ def _fixed_payment(spec: LoanSpec) -> Decimal | None:
 
 def _amortization_rate(spec: LoanSpec) -> Decimal:
     """The rate used for annuity payment and amortization schedule."""
-    return spec.rate
+    return spec.nominal_rate
 
 
 def _effective_rate(spec: LoanSpec) -> Decimal:
@@ -262,9 +262,8 @@ def _rate_path(
     Bidragssats is excluded from these rates (charged separately as a fixed
     amount on the original hovedstol).
     """
-    ref_types = (LoanType.CITA, LoanType.CIBOR, LoanType.DESTR)
 
-    if spec.loan_type not in ref_types:
+    if spec.loan_type not in REFERENCE_RATE_TYPES:
         amort_rate = _amortization_rate(spec)
         if spec.loan_type == LoanType.FIXED:
             rate = amort_rate
@@ -290,8 +289,7 @@ def _rate_path_compounded(
 ) -> list[Decimal]:
     """Rate path including bidragssats (for ÅOP computation)."""
     eff = _effective_rate(spec)
-    ref_types = (LoanType.CITA, LoanType.CIBOR, LoanType.DESTR)
-    if spec.loan_type not in ref_types:
+    if spec.loan_type not in REFERENCE_RATE_TYPES:
         return [eff] * n_months
     ref = spec.reference_rate  # type: ignore[union-attr]
     margin = spec.margin  # type: ignore[union-attr]

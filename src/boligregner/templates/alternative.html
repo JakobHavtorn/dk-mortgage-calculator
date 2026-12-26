@@ -354,6 +354,11 @@ function calculationFromUrl() {
   return input;
 }
 window.addEventListener('hashchange', () => location.reload());
+/** Return the request body for the API: the CalculatorInput without the fields that only the form uses. */
+function requestBody(input) {
+  const {_property_value, _savings, ...calculatorInput} = input;
+  return JSON.stringify(calculatorInput);
+}
 
 function showError(msg) {
   const el = document.getElementById('error');
@@ -396,7 +401,7 @@ async function loadData() {
     const calcResp = await fetch('/api/calculate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(currentInput),
+      body: requestBody(currentInput),
     });
     if (!calcResp.ok) throw new Error(await apiErrorMessage(calcResp));
     const calcResult = await calcResp.json();
@@ -406,7 +411,7 @@ async function loadData() {
     const amortResp = await fetch('/api/amortization/' + ALT_INDEX, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(currentInput),
+      body: requestBody(currentInput),
     });
     if (!amortResp.ok) throw new Error(await apiErrorMessage(amortResp));
     const amortSchedule = await amortResp.json();
