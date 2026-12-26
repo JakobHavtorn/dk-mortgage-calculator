@@ -187,6 +187,17 @@ td.num { font-variant-numeric: tabular-nums; }
   font-size: 14px;
 }
 
+/* Notice */
+.notice {
+  padding: 16px 20px;
+  background: var(--navy-tint);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--navy);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
 /* Loading spinner */
 .loading {
   display: flex;
@@ -260,7 +271,7 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 <body>
 <div class="container">
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;flex-wrap:wrap;gap:12px">
-<a href="/resultater/beregning" class="back-link">← Tilbage til oversigt</a>
+<a href="/resultater/beregning" class="back-link" id="back-link">← Tilbage til oversigt</a>
 <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Skift lys/mørkt tema">
 <svg class="icon-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
 <svg class="icon-sun" viewBox="0 0 24 24"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h3c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm15 0h3c.55 0 1-.45 1-1s-.45-1-1-1h-3c-.55 0-1 .45-1 1s.45 1 1 1zM12 2c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1s-1-.45-1-1V3c0-.55.45-1 1-1zm0 15c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1s-1-.45-1-1v-3c0-.55.45-1 1-1zM5.64 5.64c.39-.39.39-1.02 0-1.41L4.22 2.81c-.39-.39-1.02-.39-1.41 0s-.39 1.02 0 1.41l1.42 1.42c.39.39 1.02.39 1.41 0zm12.73 12.73c.39-.39.39-1.02 0-1.41l-1.42-1.42c-.39-.39-1.02-.39-1.41 0s-.39 1.02 0 1.41l1.42 1.42c.39.39 1.02.39 1.41 0zm-12.73 0c.39.39 1.02.39 1.41 0l1.42-1.42c.39-.39.39-1.02 0-1.41s-1.02-.39-1.41 0l-1.42 1.42c-.39.39-.39 1.02 0 1.41zM18.36 5.64c.39.39 1.02.39 1.41 0l1.42-1.42c.39-.39.39-1.02 0-1.41s-1.02-.39-1.41 0l-1.42 1.42c-.39.39-.39 1.02 0 1.41z"/></svg>
@@ -269,6 +280,8 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 </div>
 
 <div id="error" class="error" style="display:none"></div>
+
+<div id="example-notice" class="notice" style="display:none">Siden viser standardeksemplet, ikke din egen beregning. Vælg et alternativ i oversigten for at se dine egne tal.</div>
 
 <div id="content">
 <div class="loading"><div class="spinner"></div>Henter beregning…</div>
@@ -326,8 +339,21 @@ let currentInput = null;
 function escapeHtml(s) {
   const div = document.createElement('div');
   div.textContent = String(s);
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;');
 }
+
+// ── Calculation in the URL fragment ──
+// The browser never sends the fragment to the server.
+/** Return the CalculatorInput in the URL, or null if there is none. Throws if it is unreadable. */
+function calculationFromUrl() {
+  const json = new URLSearchParams(location.hash.slice(1)).get('beregning');
+  if (json === null) return null;
+  let input = null;
+  try { input = JSON.parse(json); } catch (e) { /* reported below */ }
+  if (!Array.isArray(input?.alternatives)) throw new Error('Beregningen i linket kan ikke læses.');
+  return input;
+}
+window.addEventListener('hashchange', () => location.reload());
 
 function showError(msg) {
   const el = document.getElementById('error');
@@ -348,32 +374,41 @@ const TAX_NOTES = {
 };
 function taxNote(result) { return '<p class="tax-note">' + escapeHtml(TAX_NOTES[result.tax_deduction]) + '</p>'; }
 
+async function loadDefaultExample() {
+  const resp = await fetch('/api/presets/default');
+  if (!resp.ok) throw new Error('Kunne ikke hente preset: ' + resp.status);
+  document.getElementById('example-notice').style.display = 'block';
+  return resp.json();
+}
+
+/** Return the message for a failed API response. Validation errors have a list as detail. */
+async function apiErrorMessage(resp) {
+  const err = await resp.json().catch(() => ({}));
+  if (Array.isArray(err.detail)) return 'Beregningen i linket er ugyldig.';
+  return err.detail || ('HTTP ' + resp.status);
+}
+
 async function loadData() {
   try {
-    const presetResp = await fetch('/api/presets/default');
-    if (!presetResp.ok) throw new Error('Kunne ikke hente preset: ' + presetResp.status);
-    currentInput = await presetResp.json();
+    const linkedInput = calculationFromUrl();
+    currentInput = linkedInput || await loadDefaultExample();
 
     const calcResp = await fetch('/api/calculate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(currentInput),
     });
-    if (!calcResp.ok) {
-      const err = await calcResp.json().catch(() => ({}));
-      throw new Error(err.detail || ('HTTP ' + calcResp.status));
-    }
+    if (!calcResp.ok) throw new Error(await apiErrorMessage(calcResp));
     const calcResult = await calcResp.json();
+    if (linkedInput) document.getElementById('back-link').hash = location.hash;
+    if (!calcResult.alternatives[ALT_INDEX]) throw new Error('Alternativ ' + ALT_INDEX + ' findes ikke i beregningen.');
 
     const amortResp = await fetch('/api/amortization/' + ALT_INDEX, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(currentInput),
     });
-    if (!amortResp.ok) {
-      const err = await amortResp.json().catch(() => ({}));
-      throw new Error(err.detail || ('HTTP ' + amortResp.status));
-    }
+    if (!amortResp.ok) throw new Error(await apiErrorMessage(amortResp));
     const amortSchedule = await amortResp.json();
 
     renderPage(calcResult, amortSchedule);
@@ -384,10 +419,6 @@ async function loadData() {
 
 function renderPage(result, sched) {
   const alt = result.alternatives[ALT_INDEX];
-  if (!alt) {
-    showError('Alternativ ' + ALT_INDEX + ' findes ikke.');
-    return;
-  }
   const color = ALT_COLORS[ALT_INDEX % ALT_COLORS.length];
 
   let html = '';
@@ -410,7 +441,7 @@ function renderPage(result, sched) {
 
   // ── Section 2: Horisontberegning ──
   const horizonYears = currentInput ? currentInput.horizon_years : 5;
-  html += '<h2>Horisontberegning efter ' + horizonYears + ' år</h2>';
+  html += '<h2>Horisontberegning efter ' + escapeHtml(horizonYears) + ' år</h2>';
   const ha = result.horizon_analyses[ALT_INDEX];
   if (ha) {
     html += '<div class="card"><table><thead><tr>';

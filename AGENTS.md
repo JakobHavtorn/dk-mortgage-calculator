@@ -16,6 +16,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `templates/results.html` — Single-page frontend (inline CSS/JS, no build step)
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
+- Both pages read the `CalculatorInput` from the URL fragment (`#beregning=<JSON>`). Treat it as untrusted input. The browser never sends it to the server.
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
 - `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
