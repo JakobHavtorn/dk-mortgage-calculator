@@ -7,7 +7,8 @@ These mirror the table structure on boligregner.dk/resultater/beregning:
 Period of a ydelse: fixed_monthly_ydelse and monthly_ydelse_* are kr./md,
 whatever the loan's payments_per_year, so loans can be added and compared.
 terminsydelse is what the borrower pays each time. A loan that pays 30,000 kr.
-each quarter has terminsydelse 30,000 and a monthly ydelse of 10,000. Fields that
+each quarter has terminsydelse 30,000 and a monthly ydelse of 10,000. Both are the
+first payment, so a loan with afdragsfrihed has a ydelse without afdrag. Fields that
 end in _total cover the horizon period, and an AmortizationYear covers one year.
 """
 
@@ -343,8 +344,12 @@ class LoanComponentResult(BaseModel):
     kontant: Decimal  # actual cash received
     payments_per_year: int
     terminsydelse: Decimal  # kr. per payment, before tax
-    monthly_ydelse_before_tax: Decimal  # kr./md, incl. afdrag+rente+bidrag
+    monthly_ydelse_before_tax: (
+        Decimal  # kr./md, rente+bidrag, and afdrag unless afdragsfri
+    )
     monthly_ydelse_after_tax: Decimal  # kr./md, less this loan's share of the tax value
+    # kr./md once afdrag starts, at today's rate. None without afdragsfrihed.
+    monthly_ydelse_with_afdrag_before_tax: Decimal | None = None
     aap_before_tax: Decimal  # ÅOP før skat (annual cost in percent)
     interest_only_years: int = 0  # Years of afdragsfrihed (0 = standard annuity)
     actual_maturity_years: Decimal | None = (

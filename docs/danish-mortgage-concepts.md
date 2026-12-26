@@ -25,7 +25,7 @@ The code uses the Danish mortgage terms, so it can be compared directly with bol
 | `bidrag`, `bidragssats` | bidrag, bidragssats | Yearly fee to the mortgage institution, in kr. and as a fraction of `hovedstol` |
 | `rente` | rente | Interest in kr. A percentage is always a `rate` |
 | `afdrag` | afdrag | Repayment of principal |
-| `ydelse` | ydelse | Payment: `rente` + `bidrag` + `afdrag`. `monthly_ydelse_*` is per month |
+| `ydelse` | ydelse | Payment: `rente` + `bidrag` + `afdrag`. `monthly_ydelse_*` is per month. The first payment, so without `afdrag` for a loan with afdragsfrihed; `monthly_ydelse_with_afdrag_before_tax` is the amount once `afdrag` starts |
 | `terminsydelse` | terminsydelse | The `ydelse` the borrower pays each time, for example per quarter |
 | `restgaeld` | restgæld | Remaining debt |
 | `indfrielse` | indfrielse | Amount to repay the loan early |
