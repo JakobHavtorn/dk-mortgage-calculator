@@ -7,7 +7,7 @@ from decimal import Decimal
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
-from boligregner import PRESETS, amortization_schedule, calculate
+from boligregner import PRESETS, calculate
 from boligregner.engine import (
     _aap,
     _annuity_payment,
@@ -272,20 +272,20 @@ class TestAfdragsfrihed:
     def test_interest_only_period_no_amortization(self):
         """5yr interest-only on a 30yr loan → first 5 years have afdrag=0, restgæld = hovedstol."""
         inp = _make_single_alt(interest_only_years=5)
-        sched = amortization_schedule(inp, 0)
+        years = calculate(inp).alternatives[0].years
         # First 5 years: afdrag = 0
-        for year in sched.years[:5]:
+        for year in years[:5]:
             assert year.afdrag == Decimal(0), (
                 f"Year {year.year} should have afdrag=0, got {year.afdrag}"
             )
         # Restgæld should equal hovedstol during interest-only period
         hovedstol = calculate(inp).alternatives[0].total_hovedstol
-        for year in sched.years[:5]:
+        for year in years[:5]:
             assert year.restgaeld == hovedstol, (
                 f"Year {year.year} restgaeld should be {hovedstol}, got {year.restgaeld}"
             )
         # After interest-only, afdrag > 0
-        assert sched.years[5].afdrag > Decimal(0)
+        assert years[5].afdrag > Decimal(0)
 
     @pytest.mark.parametrize("ppy", [4, 12])
     def test_ydelse_is_the_first_payment(self, ppy):
@@ -295,13 +295,15 @@ class TestAfdragsfrihed:
         result = calculate(inp)
         alt = result.alternatives[0]
         loan = alt.components[0]
-        years = amortization_schedule(inp, 0).years
+        years = alt.years
 
         interest_and_bidrag = alt.total_hovedstol * Decimal("0.041") / 12
         assert round(alt.monthly_ydelse_before_tax, 6) == round(interest_and_bidrag, 6)
-        assert round(loan.terminsydelse * ppy, 6) == round(years[0].ydelse, 6)
+        assert round(loan.terminsydelse * ppy, 6) == round(
+            years[0].ydelse_before_tax, 6
+        )
         later = loan.monthly_ydelse_with_afdrag_before_tax
-        assert round(later * 12, 6) == round(years[5].ydelse, 6)
+        assert round(later * 12, 6) == round(years[5].ydelse_before_tax, 6)
 
         row = _horizon_row(result, 0, Decimal(0))
         assert row.monthly_ydelse_start_after_tax == alt.monthly_ydelse_after_tax
@@ -356,10 +358,10 @@ class TestAfdragsfrihed:
             std_result.alternatives[0].aap_before_tax
             == no_io_result.alternatives[0].aap_before_tax
         )
-        std_sched = amortization_schedule(std_input, 0)
-        no_io_sched = amortization_schedule(no_io_input, 0)
-        assert len(std_sched.years) == len(no_io_sched.years)
-        for sy, ny in zip(std_sched.years, no_io_sched.years):
+        std_years = calculate(std_input).alternatives[0].years
+        no_io_years = calculate(no_io_input).alternatives[0].years
+        assert len(std_years) == len(no_io_years)
+        for sy, ny in zip(std_years, no_io_years):
             assert sy.afdrag == ny.afdrag
             assert sy.restgaeld == ny.restgaeld
 
@@ -446,7 +448,7 @@ class TestTLån:
         inp = _make_single_alt(**loan, interest_only_years=10)
         alt = calculate(inp).alternatives[0]
         component = alt.components[0]
-        years = amortization_schedule(inp, 0).years
+        years = alt.years
         bidrag = Decimal("0.006") * alt.total_hovedstol / 12
 
         interest = alt.total_hovedstol * Decimal("0.038") / 12
@@ -454,7 +456,7 @@ class TestTLån:
         assert component.monthly_ydelse_with_afdrag_before_tax == 16000 + bidrag
 
         assert all(y.afdrag == 0 for y in years[:10])
-        assert round(years[10].ydelse, 6) == round(12 * (16000 + bidrag), 6)
+        assert round(years[10].ydelse_before_tax, 6) == round(12 * (16000 + bidrag), 6)
         assert years[-1].restgaeld == 0
 
         without = calculate(_make_single_alt(**loan)).alternatives[0].components[0]
@@ -470,7 +472,7 @@ class TestTLån:
         ).model_copy(update={"horizon_years": horizon_years})
         alt = calculate(inp).alternatives[0]
         row = next(s for s in alt.scenarios if s.rate_shock == 0)
-        years = amortization_schedule(inp, 0).years[:horizon_years]
+        years = alt.years[:horizon_years]
         assert round(row.restgaeld, 6) == round(years[-1].restgaeld, 6)
         assert round(row.afdrag_total, 6) == round(sum(y.afdrag for y in years), 6)
         if horizon_years < 10:
@@ -502,11 +504,10 @@ class TestTLån:
                 )
             else:
                 assert row.model_dump() == pytest.approx(f1_row.model_dump())
-        schedule = amortization_schedule(low, 0)
-        for year, f1_year in zip(schedule.years, amortization_schedule(f1, 0).years):
+        for year, f1_year in zip(raised.years, expected.years):
             assert year.model_dump() == pytest.approx(f1_year.model_dump())
-        assert len(schedule.years) == 30
-        assert round(schedule.years[-1].restgaeld, 6) == 0
+        assert len(raised.years) == 30
+        assert round(raised.years[-1].restgaeld, 6) == 0
 
     def test_payment_is_raised_only_in_the_scenario_that_needs_it(self):
         """12,000 kr./md pays off the loan in 30 years at 3.8%, but not at 5.8%."""
@@ -782,21 +783,21 @@ class TestCitaCiborDestr:
             f"ÅOP {aap} should be < {eff_rate + Decimal('0.01')}"
         )
 
-    def test_cibor_amortization_schedule_shows_payment_changes(self):
-        """amortization_schedule for CIBOR is computed correctly. With 0%
+    def test_cibor_years(self):
+        """The years of a CIBOR loan are computed correctly. With 0%
         shock, the rate is constant, so the payment stays the same across
         years. The schedule should still amortize to near-zero."""
         inp = _make_ref_alt(loan_type=LoanType.CIBOR)
-        sched = amortization_schedule(inp, 0)
+        years = calculate(inp).alternatives[0].years
         # Should have 30 years
-        assert len(sched.years) == 30
+        assert len(years) == 30
         # Year 1 ydelse should be positive
-        assert sched.years[0].ydelse > Decimal(0)
+        assert years[0].ydelse_before_tax > Decimal(0)
         # Restgæld should decrease over time
-        assert sched.years[1].restgaeld < sched.years[0].restgaeld
+        assert years[1].restgaeld < years[0].restgaeld
         # Final year should have near-zero restgæld
-        assert sched.years[-1].restgaeld < Decimal(1000), (
-            f"Final restgæld {sched.years[-1].restgaeld} should be near zero"
+        assert years[-1].restgaeld < Decimal(1000), (
+            f"Final restgæld {years[-1].restgaeld} should be near zero"
         )
 
 
@@ -1315,17 +1316,15 @@ class TestAmortizationScheduleInvariants:
     def test_first_year_restgaeld_below_hovedstol(self, result):
         """After year 1, restgæld < total hovedstol (principal is paid down)."""
         for i, alt in enumerate(result.alternatives):
-            sched = amortization_schedule(PRESETS["default"], i)
-            assert sched.years[0].restgaeld < alt.total_hovedstol, (
-                f"Alt {i} ({alt.label}): year-1 restgæld {sched.years[0].restgaeld} "
+            assert alt.years[0].restgaeld < alt.total_hovedstol, (
+                f"Alt {i} ({alt.label}): year-1 restgæld {alt.years[0].restgaeld} "
                 f">= hovedstol {alt.total_hovedstol}"
             )
 
     def test_sum_afdrag_equals_hovedstol(self, result):
         """Sum of all years' afdrag must equal total hovedstol (within 1 kr)."""
         for i, alt in enumerate(result.alternatives):
-            sched = amortization_schedule(PRESETS["default"], i)
-            total_afdrag = sum(y.afdrag for y in sched.years)
+            total_afdrag = sum(y.afdrag for y in alt.years)
             assert abs(total_afdrag - alt.total_hovedstol) < Decimal(1), (
                 f"Alt {i} ({alt.label}): sum(afdrag) {total_afdrag} "
                 f"!= hovedstol {alt.total_hovedstol}"
@@ -1334,39 +1333,71 @@ class TestAmortizationScheduleInvariants:
     def test_final_year_restgaeld_near_zero(self, result):
         """Final year restgæld must be < 1 kr (loan fully amortized)."""
         for i, alt in enumerate(result.alternatives):
-            sched = amortization_schedule(PRESETS["default"], i)
-            assert sched.years[-1].restgaeld < Decimal(1), (
-                f"Alt {i} ({alt.label}): final restgæld {sched.years[-1].restgaeld} "
-                f">= 1"
+            assert alt.years[-1].restgaeld < Decimal(1), (
+                f"Alt {i} ({alt.label}): final restgæld {alt.years[-1].restgaeld} >= 1"
             )
 
     def test_interest_decreases_year2_vs_year1(self, result):
         """Interest (rente) in year 2 must be < year 1 (decreasing annuity)."""
         for i, alt in enumerate(result.alternatives):
-            sched = amortization_schedule(PRESETS["default"], i)
-            assert sched.years[1].rente < sched.years[0].rente, (
-                f"Alt {i} ({alt.label}): year-2 rente {sched.years[1].rente} "
-                f">= year-1 rente {sched.years[0].rente}"
+            assert alt.years[1].rente_before_tax < alt.years[0].rente_before_tax, (
+                f"Alt {i} ({alt.label}): year-2 rente {alt.years[1].rente_before_tax} "
+                f">= year-1 rente {alt.years[0].rente_before_tax}"
             )
 
     def test_schedule_length_30_years(self, result):
         """Amortization schedule must have 30 years (±1)."""
         for i, alt in enumerate(result.alternatives):
-            sched = amortization_schedule(PRESETS["default"], i)
-            assert abs(len(sched.years) - 30) <= 1, (
-                f"Alt {i} ({alt.label}): {len(sched.years)} years, expected 30 ± 1"
+            assert abs(len(alt.years) - 30) <= 1, (
+                f"Alt {i} ({alt.label}): {len(alt.years)} years, expected 30 ± 1"
             )
 
     def test_hovedstol_matches_schedule_basis(self, result):
         """total_hovedstol from calculate() must match the amortization
         schedule's implied hovedstol (sum of afdrag + final restgæld)."""
         for i, alt in enumerate(result.alternatives):
-            sched = amortization_schedule(PRESETS["default"], i)
-            implied = sum(y.afdrag for y in sched.years) + sched.years[-1].restgaeld
+            implied = sum(y.afdrag for y in alt.years) + alt.years[-1].restgaeld
             assert abs(implied - alt.total_hovedstol) < Decimal(1), (
                 f"Alt {i} ({alt.label}): schedule implied hovedstol {implied} "
                 f"!= calculate() hovedstol {alt.total_hovedstol}"
             )
+
+    def test_after_tax_columns_add_up(self, result):
+        for alt in result.alternatives:
+            for y in alt.years:
+                total = y.rente_after_tax + y.bidrag_after_tax + y.afdrag
+                assert round(total, 6) == round(y.ydelse_after_tax, 6)
+
+    def test_bank_loan_covers_a_par_capped_realkredit_loan(self):
+        """The cap makes the realkredit loan smaller and the bank loan larger."""
+        loan = dict(rate=Decimal("0.036"), maturity_years=30, loan_type=LoanType.F1)
+        inp = _make_single_alt()
+        inp = inp.model_copy(
+            update={
+                "alternatives": [
+                    FinancingAlternative(
+                        label="A",
+                        components=[
+                            LoanSpec(
+                                component=LoanComponent.REALKREDIT,
+                                udstedelsesomkostninger_pct=Decimal("0.0177"),
+                                provenu_share=Decimal("0.8"),
+                                par_cap=True,
+                                **loan,
+                            ),
+                            LoanSpec(
+                                component=LoanComponent.BANK,
+                                provenu_share=Decimal("0.2"),
+                                **loan,
+                            ),
+                        ],
+                    )
+                ]
+            }
+        )
+        alt = calculate(inp).alternatives[0]
+        assert alt.components[0].par_capped
+        assert abs(sum(y.afdrag for y in alt.years) - alt.total_hovedstol) < 1
 
 
 # ─── Parameterized reference comparison tests ────────────────────────
@@ -3698,8 +3729,8 @@ class TestTaxDeduction:
         assert round(row.monthly_ydelse_end_after_tax * 12, 6) == after_tax_cost
         assert round(row.rente_and_bidrag_total_after_tax, 6) == 5 * after_tax_cost
 
-        year = amortization_schedule(inp, 0).years[0]
-        assert round(year.bidrag, 6) == 22500
+        year = alt.years[0]
+        assert round(year.bidrag_before_tax, 6) == 22500
         assert round(year.ydelse_after_tax, 6) == after_tax_cost
 
     def test_shock_moves_interest_across_limit(self):
@@ -3728,15 +3759,17 @@ class TestTaxDeduction:
             provenu=2_500_000,
             tax_deduction=TaxDeduction.COUPLE,
         )
-        years = amortization_schedule(inp, 0).years
-        assert years[0].rente + years[0].bidrag > 100000
-        assert years[-1].rente + years[-1].bidrag < 100000
+        years = calculate(inp).alternatives[0].years
+        assert years[0].rente_before_tax + years[0].bidrag_before_tax > 100000
+        assert years[-1].rente_before_tax + years[-1].bidrag_before_tax < 100000
         for y in years:
-            deductible = y.rente + y.bidrag
+            deductible = y.rente_before_tax + y.bidrag_before_tax
             expected = deductible * Decimal("0.336") - max(
                 deductible - 100000, Decimal(0)
             ) * Decimal("0.08")
-            assert round(y.ydelse - y.ydelse_after_tax, 6) == round(expected, 6)
+            assert round(y.ydelse_before_tax - y.ydelse_after_tax, 6) == round(
+                expected, 6
+            )
 
         row = _horizon_row(calculate(inp), 0, Decimal(0))
         five_years = sum(y.ydelse_after_tax for y in years[:5])
@@ -3750,7 +3783,7 @@ class TestTaxDeduction:
             for choice in TaxDeduction
         )
         totals = [
-            r.alternatives[0].model_dump(exclude={"scenarios"})
+            r.alternatives[0].model_dump(exclude={"scenarios", "years"})
             for r in (one_person, couple, flat)
         ]
         assert totals[0] == totals[1] == totals[2]
@@ -3807,7 +3840,9 @@ class TestTaxDeduction:
     def test_mcp_tool_passes_the_choice_on(self):
         from boligregner.mcp_server import calculate_mortgage
 
-        result = calculate_mortgage(preset="default", tax_deduction="couple")
+        result = calculate_mortgage(
+            preset="default", tax_deduction="couple", include_years=True
+        )
         expected = calculate(
             PRESETS["default"].model_copy(update={"tax_deduction": TaxDeduction.COUPLE})
         )
@@ -3852,8 +3887,10 @@ class TestMonthlyYdelse:
     def test_twelve_months_equal_first_year_of_schedule(self, ppy):
         inp = self._input(self._loan(ppy))
         alt = calculate(inp).alternatives[0]
-        year = amortization_schedule(inp, 0).years[0]
-        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(year.ydelse, 6)
+        year = alt.years[0]
+        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(
+            year.ydelse_before_tax, 6
+        )
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
     def test_horizon_payments_are_monthly(self, ppy):
@@ -3880,8 +3917,10 @@ class TestMonthlyYdelse:
             quarterly / 3 + monthly, 6
         )
 
-        year = amortization_schedule(inp, 0).years[0]
-        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(year.ydelse, 6)
+        year = alt.years[0]
+        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(
+            year.ydelse_before_tax, 6
+        )
         # 44,160 kr. + 9,600 kr. interest + bidrag at the start of the year
         tax_value = Decimal(53760) * Decimal("0.336") / 12
         assert (
@@ -3901,7 +3940,7 @@ class TestMonthlyYdelse:
         assert alt.components[0].terminsydelse == 3 * 8600
         quarters = _solve_for_n(Decimal(1_200_000), Decimal("0.01"), Decimal(24000))
         assert alt.components[0].actual_maturity_years == Decimal(quarters) / 4
-        assert amortization_schedule(inp, 0).years[0].ydelse == 12 * 8600
+        assert alt.years[0].ydelse_before_tax == 12 * 8600
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
     def test_terminsydelse_is_the_amount_per_payment(self, ppy):
@@ -4034,7 +4073,7 @@ class TestMcpTool:
             ],
         }
         expected = calculate(CalculatorInput.model_validate(arguments))
-        result = self._call(**arguments).structured_content
+        result = self._call(**arguments, include_years=True).structured_content
         assert result == expected.model_dump(mode="json")
 
     def test_arguments_match_the_api(self):
@@ -4042,7 +4081,7 @@ class TestMcpTool:
         (tool,) = [
             t for t in asyncio.run(mcp.list_tools()) if t.name == "calculate_mortgage"
         ]
-        only_in_the_tool = {"preset"}
+        only_in_the_tool = {"preset", "include_years"}
         arguments = set(tool.input_schema["properties"]) - only_in_the_tool
         assert arguments == set(CalculatorInput.model_fields)
 
@@ -4060,13 +4099,22 @@ class TestMcpTool:
     def test_argument_reaches_the_engine(self, name, value):
         data = PRESETS["default"].model_dump() | {name: value}
         expected = calculate(CalculatorInput.model_validate(data))
-        result = self._call(preset="default", **{name: value}).structured_content
+        arguments = {"preset": "default", "include_years": True, name: value}
+        result = self._call(**arguments).structured_content
         assert CalculatorResult.model_validate(result) == expected
 
     def test_argument_overrides_the_preset(self):
         expected = calculate(PRESETS["default"].model_copy(update={"horizon_years": 7}))
-        result = self._call(preset="default", horizon_years=7).structured_content
+        result = self._call(
+            preset="default", horizon_years=7, include_years=True
+        ).structured_content
         assert result == expected.model_dump(mode="json")
+
+    def test_years_are_left_out_by_default(self):
+        expected = calculate(PRESETS["default"]).model_dump(mode="json")
+        for alternative in expected["alternatives"]:
+            del alternative["years"]
+        assert self._call(preset="default").structured_content == expected
 
     @pytest.mark.parametrize(
         "arguments, message",

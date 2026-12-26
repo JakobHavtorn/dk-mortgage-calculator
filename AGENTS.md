@@ -8,11 +8,11 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 
 ## Architecture
 
-**Deep module design.** The engine (`engine.py`) is the single source of truth: `calculate(CalculatorInput) -> CalculatorResult` and `amortization_schedule(input, alt_index) -> AmortizationSchedule`. Everything else is a thin adapter:
+**Deep module design.** The engine (`engine.py`) is the single source of truth: `calculate(CalculatorInput) -> CalculatorResult`. Each alternative in the result has its loans, its horizon scenarios and its yearly table. Everything else is a thin adapter:
 
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
-- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, POST /api/amortization/{n}, GET /api/presets, page routes
+- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `templates/results.html` — Single-page frontend (inline CSS/JS, no build step)
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export

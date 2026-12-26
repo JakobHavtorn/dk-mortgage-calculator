@@ -27,6 +27,7 @@ from .models import (
     TAX_NEDSLAG,
     TAX_NEDSLAG_LIMITS,
     AlternativeSummary,
+    AmortizationYear,
     CalculatorInput,
     CalculatorResult,
     LoanComponent,
@@ -1168,6 +1169,68 @@ def _ltv_shares(
     return shares
 
 
+# ─── Yearly table (afdragstabel) ────────────────────────────────────
+
+
+def _amortization_years(
+    components: list[tuple[LoanSpec, LoanComponentResult]], tax: _TaxRule
+) -> list[AmortizationYear]:
+    """The sum of all loans per year, at today's rate, for the full term.
+
+    The tax rule applies to each year's rente + bidrag.
+    """
+    # Per loan: (rente, afdrag, restgæld) for each payment, and the bidrag per payment
+    loans: list[tuple[list[tuple[Decimal, Decimal, Decimal]], int, Decimal]] = []
+    for spec, comp in components:
+        ppy = spec.payments_per_year
+        n = int(_qceil(spec.maturity_years * Decimal(ppy)))
+        path = _rate_path(spec, _ZERO, n, ppy)
+        payments = list(
+            _amortize(
+                comp.hovedstol,
+                path,
+                n,
+                interest_only_months=spec.interest_only_years * ppy,
+                payment=_fixed_payment(
+                    spec, comp.fixed_monthly_ydelse, comp.hovedstol, path[0]
+                ),
+                ppy=ppy,
+            )
+        )
+        if comp.actual_maturity_years is not None:
+            # A T-lån can be paid off before n
+            payments = payments[: int(comp.actual_maturity_years * ppy)]
+        loans.append((payments, ppy, spec.bidragssats * comp.hovedstol / Decimal(ppy)))
+
+    n_years = int(_qceil(max(spec.maturity_years for spec, _ in components)))
+    years: list[AmortizationYear] = []
+    for year in range(1, n_years + 1):
+        rente = bidrag = afdrag = restgaeld = _ZERO
+        for payments, ppy, bidrag_charge in loans:
+            in_year = payments[(year - 1) * ppy : year * ppy]
+            rente += sum((p[0] for p in in_year), _ZERO)
+            afdrag += sum((p[1] for p in in_year), _ZERO)
+            bidrag += bidrag_charge * len(in_year)
+            if in_year:
+                restgaeld += in_year[-1][2]
+
+        after_tax = _ONE - tax.average_rate(rente + bidrag)
+        years.append(
+            AmortizationYear(
+                year=year,
+                ydelse_before_tax=rente + bidrag + afdrag,
+                ydelse_after_tax=(rente + bidrag) * after_tax + afdrag,
+                rente_before_tax=rente,
+                rente_after_tax=rente * after_tax,
+                bidrag_before_tax=bidrag,
+                bidrag_after_tax=bidrag * after_tax,
+                afdrag=afdrag,
+                restgaeld=restgaeld,
+            )
+        )
+    return years
+
+
 # ─── The interface: calculate() ─────────────────────────────────────
 
 
@@ -1269,6 +1332,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                     input.rate_shocks,
                     input.desired_provenu,
                 ),
+                years=_amortization_years(comp_results, tax),
             )
         )
 
@@ -1280,107 +1344,4 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         tax_rate=input.tax_rate,
         tax_deduction=input.tax_deduction,
         alternatives=alt_summaries,
-    )
-
-
-# ─── Amortization schedule (afdragstabel) ────────────────────────────
-
-
-def amortization_schedule(
-    input: CalculatorInput,
-    alternative_index: int,
-) -> AmortizationSchedule:  # type: ignore[name-defined]
-    """Year-by-year amortization schedule for one alternative.
-
-    Amortizes each component at its effective rate, aggregates by year.
-    Returns yearly totals: ydelse and rente (before+after tax), bidrag, afdrag,
-    restgæld. The tax rule applies to each year's interest + bidrag.
-    """
-    from .models import AmortizationSchedule, AmortizationYear
-
-    tax = _TaxRule.from_input(input)
-    alt = input.alternatives[alternative_index]
-    ltv_shares = _ltv_shares(input, alt.components)
-
-    # Build per-component monthly amortization lists
-    # Each entry: (monthly amortization, ppy)
-    comp_monthly: list[tuple[list[tuple[Decimal, Decimal, Decimal]], int, Decimal]] = []
-    for i, spec in enumerate(alt.components):
-        ppy = spec.payments_per_year
-        share = ltv_shares[i] if ltv_shares is not None else spec.provenu_share
-        comp_provenu = input.desired_provenu * share
-        comp = _compute_component(spec, comp_provenu, input.tax_rate)
-        n = int(_qceil(spec.maturity_years * Decimal(ppy)))
-        io_months = spec.interest_only_years * ppy
-
-        # Build rate path for the full term (no shock)
-        path = _rate_path(spec, _ZERO, n, ppy)
-
-        monthly = list(
-            _amortize(
-                comp.hovedstol,
-                path,
-                n,
-                interest_only_months=io_months,
-                payment=_fixed_payment(
-                    spec, comp.fixed_monthly_ydelse, comp.hovedstol, path[0]
-                ),
-                ppy=ppy,
-            )
-        )
-        if comp.actual_maturity_years is not None:
-            # A T-lån can be paid off before n
-            monthly = monthly[: int(comp.actual_maturity_years * ppy)]
-        bidrag_charge = (
-            spec.bidragssats * comp.hovedstol / Decimal(ppy)
-            if spec.bidragssats > _ZERO
-            else _ZERO
-        )
-        comp_monthly.append((monthly, ppy, bidrag_charge))
-
-    n_years = int(_qceil(max(spec.maturity_years for spec in alt.components)))
-
-    years: list[AmortizationYear] = []
-    for year in range(1, n_years + 1):
-        ydelse_y = _ZERO
-        rente_y = _ZERO
-        bidrag_y = _ZERO
-        afdrag_y = _ZERO
-        restgaeld_y = _ZERO
-
-        for months, ppy, bidrag_charge in comp_monthly:
-            start_idx = (year - 1) * ppy
-            end_idx = start_idx + ppy
-            num_periods = 0
-            for m in range(start_idx, min(end_idx, len(months))):
-                interest, principal, balance = months[m]
-                ydelse_y += interest + principal
-                rente_y += interest
-                afdrag_y += principal
-                num_periods += 1
-            bidrag_y += bidrag_charge * Decimal(num_periods)
-            # Sum remaining balances across all components (not just last)
-            comp_end = min(end_idx, len(months)) - 1
-            if comp_end >= 0:
-                restgaeld_y += months[comp_end][2]
-
-        ydelse_y += bidrag_y
-        deductible_y = rente_y + bidrag_y
-        rate_y = tax.average_rate(deductible_y)
-        years.append(
-            AmortizationYear(
-                year=year,
-                ydelse=ydelse_y,
-                ydelse_after_tax=ydelse_y - deductible_y * rate_y,
-                rente=rente_y,
-                bidrag=bidrag_y,
-                afdrag=afdrag_y,
-                restgaeld=restgaeld_y,
-                rente_after_tax=rente_y * (_ONE - rate_y),
-            )
-        )
-
-    return AmortizationSchedule(
-        alternative_label=alt.label,
-        years=years,
     )
