@@ -56,6 +56,8 @@ All monetary values in the engine are `Decimal`. Never use `float` for money. Th
 ### Backward compatibility
 New fields on Pydantic models must default to preserve existing behavior. Existing tests must pass unchanged. Existing presets must produce identical results.
 
+A default may change when the old result was wrong. The PR must then show the effect: the results before and after for each preset, and every existing test it edits.
+
 ### No external frontend dependencies
 Templates are self-contained HTML with inline CSS/JS. No CDN fonts, no npm, no JS libraries. The only external resource is the system font stack.
 
@@ -74,6 +76,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 - Do not hardcode alternative count or color count — both are dynamic
 - Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CITA/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
 - Do not treat bidrag as non-deductible for any realkredit loan type
+- Do not use `TaxDeduction.FLAT` outside comparisons with boligregner.dk; every reference case asks for it explicitly
 
 ## Getting started
 

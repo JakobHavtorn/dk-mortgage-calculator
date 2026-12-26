@@ -50,6 +50,31 @@ LTV_BRACKETS: dict[Ejendomstype, Decimal] = {
     Ejendomstype.BUSINESS: Decimal("0.70"),
 }
 
+
+class TaxDeduction(str, Enum):
+    """How the tax value of interest + bidrag (rentefradrag) is computed.
+
+    Danish tax law gives a lower tax value above a yearly limit. FLAT ignores
+    the limit; use it only to compare with boligregner.dk.
+    """
+
+    ONE_PERSON = "one_person"
+    COUPLE = "couple"  # married and living together
+    FLAT = "flat"
+
+
+# Personskatteloven § 11, unchanged for 2026 and 2027: a nedslag of 8% on the
+# first 50,000 kr. of negative net capital income per person and year. See
+# docs/danish-mortgage-concepts.md for the sources.
+TAX_NEDSLAG = Decimal("0.08")
+TAX_NEDSLAG_LIMIT_PER_PERSON = Decimal(50000)
+
+TAX_NEDSLAG_LIMITS: dict[TaxDeduction, Decimal | None] = {
+    TaxDeduction.ONE_PERSON: TAX_NEDSLAG_LIMIT_PER_PERSON,
+    TaxDeduction.COUPLE: 2 * TAX_NEDSLAG_LIMIT_PER_PERSON,
+    TaxDeduction.FLAT: None,
+}
+
 # ─── Inputs ──────────────────────────────────────────────────────────
 
 
@@ -252,24 +277,15 @@ class CalculatorInput(BaseModel):
     )
     tax_rate: Decimal = Field(
         default=Decimal("0.336"),
-        description="Tax value of interest + bidrag (rentefradrag) as a fraction: "
-        "0.336 = 33,6%. Applies to every krone, or up to tax_deduction_limit "
-        "when that is set.",
+        description="Tax value of interest + bidrag (rentefradrag) up to the yearly "
+        "limit, as a fraction: 0.336 = 33,6%. See tax_deduction for the rest.",
     )
-    tax_rate_above_limit: Decimal | None = Field(
-        default=None,
-        ge=Decimal(0),
-        le=Decimal(1),
-        description="Tax value of the interest + bidrag above tax_deduction_limit, "
-        "as a fraction. In Danish tax law this is tax_rate minus 0.08. "
-        "Set it together with tax_deduction_limit.",
-    )
-    tax_deduction_limit: Decimal | None = Field(
-        default=None,
-        ge=Decimal(0),
-        description="Interest + bidrag in kr. per year that get tax_rate, for all "
-        "loans of an alternative together: 50000 for one person, 100000 for a "
-        "married couple (personskatteloven § 11). None = no limit.",
+    tax_deduction: TaxDeduction = Field(
+        default=TaxDeduction.ONE_PERSON,
+        description="Yearly limit for tax_rate, for all loans of an alternative "
+        "together: 'one_person' = 50,000 kr., 'couple' (married) = 100,000 kr. of "
+        "interest + bidrag; the rest gets tax_rate minus 0.08. 'flat' = tax_rate "
+        "on every krone, as boligregner.dk appears to do.",
     )
     rate_shocks: list[Decimal] = Field(
         default_factory=lambda: [Decimal("-0.02"), Decimal(0), Decimal("+0.02")],
@@ -287,14 +303,6 @@ class CalculatorInput(BaseModel):
         description="Ejendomstype determining the realkredit belåningsgrænse "
         "(LTV bracket). Required when ejendomsvaerdi is set.",
     )
-
-    @model_validator(mode="after")
-    def validate_tax_fields(self) -> CalculatorInput:
-        if (self.tax_rate_above_limit is None) != (self.tax_deduction_limit is None):
-            raise ValueError(
-                "tax_rate_above_limit and tax_deduction_limit must be set together"
-            )
-        return self
 
     @model_validator(mode="after")
     def validate_ejendom_fields(self) -> CalculatorInput:
@@ -378,8 +386,7 @@ class CalculatorResult(BaseModel):
     start_date: date
     horizon_date: date
     tax_rate: Decimal
-    tax_rate_above_limit: Decimal | None = None
-    tax_deduction_limit: Decimal | None = None
+    tax_deduction: TaxDeduction
     alternatives: list[AlternativeSummary]
     horizon_analyses: list[HorizonAnalysis]
 

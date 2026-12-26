@@ -233,6 +233,7 @@ button.primary:hover { background: var(--navy-dark); box-shadow: var(--shadow-lg
 button.primary:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(0,69,123,0.3); }
 button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.tax-note { font-size: 13px; color: var(--muted); margin: 8px 0 24px; }
 .csv-wrap { margin: 8px 0 24px; }
 
 .disclaimer {
@@ -339,6 +340,14 @@ function showError(msg) {
 function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
 function fmtPct(v) { return (Number(v)*100).toFixed(2).replace('.', ',') + '%'; }
 
+// ── Tax rule used for the after-tax results ──
+const TAX_NOTES = {
+  one_person: 'Efter skat: én person, med lavere skatteprocent af rente og bidrag over 50.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
+  couple: 'Efter skat: ægtepar, med lavere skatteprocent af rente og bidrag over 100.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
+  flat: 'Efter skat: flad skatteprocent af al rente og bidrag, som boligregner.dk ser ud til at bruge. Skattereglerne giver mindre for større lån.',
+};
+function taxNote(result) { return '<p class="tax-note">' + escapeHtml(TAX_NOTES[result.tax_deduction]) + '</p>'; }
+
 async function loadData() {
   try {
     const presetResp = await fetch('/api/presets/default');
@@ -397,6 +406,7 @@ function renderPage(result, sched) {
   html += row('Ydelse e.s.', fmtDKK(alt.ydelse_after_tax) + ' kr./md');
   html += row('ÅOP f.s.', fmtPct(alt.aap_before_tax));
   html += '</tbody></table></div>';
+  html += taxNote(result);
 
   // ── Section 2: Horisontberegning ──
   const horizonYears = currentInput ? currentInput.horizon_years : 5;

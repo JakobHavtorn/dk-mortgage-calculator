@@ -243,25 +243,27 @@ kontantlån. `fixed_1pct_6m` (price 64.03) matches with ydelse −0.02%,
 ### Bidrag tax treatment (RESOLVED in #24)
 
 All bidrag is tax-deductible: `rente_total` is `(interest + bidrag) *
-(1 - tax_rate)` for all loan types. Since #40, `ydelse_after_tax`,
+(1 - tax_rate)` for all loan types, with `tax_deduction="flat"`. Since #40, `ydelse_after_tax`,
 `ydelse_start` and `ydelse_slut` deduct bidrag too. No reference case
 holds an after-tax ydelse, so that part has no measured deviation.
 
 ### Yearly limit for the tax deduction (deliberate difference, #40)
 
-boligregner.dk uses a flat 33.6% without the yearly limit in the tax law.
-The reference cases show it: horizon rente (0% shock) fits the flat rate
-and not the limit of 100,000 kr. (25.6% above it).
+boligregner.dk appears to use a flat 33.6% without the yearly limit in the
+tax law. This is inferred from the reference data, not from the site's own
+documentation: horizon rente (0% shock) fits the flat rate and not the
+limits (25.6% above them).
 
-| Case | Flat 33.6% | With limit |
-|------|-----------|-----------|
-| fixed_5pct_30yr_afr | +0.01% | +10.40% |
-| fixed_5pct_15yr_afr | +0.02% | +6.40% |
-| fixed_1pct_6m | +0.66% | +9.10% |
-| cita_30_6m | +0.98% | +7.62% |
+| Case | `flat` | `couple` | `one_person` |
+|------|--------|----------|--------------|
+| fixed_5pct_30yr_afr | +0.01% | +10.40% | +11.23% |
+| fixed_5pct_15yr_afr | +0.02% | +6.40% | +9.24% |
+| fixed_1pct_6m | +0.66% | +9.10% | +10.94% |
+| cita_30_6m | +0.98% | +7.62% | +10.39% |
 
-The engine therefore has no limit by default. Set `tax_deduction_limit`
-and `tax_rate_above_limit` to follow the tax law instead of the site.
+The engine follows the tax law by default (`tax_deduction="one_person"`).
+The reference cases and the correctness report set `tax_deduction="flat"`,
+so the deviations in this document compare like with like.
 
 ### Split mode (RESOLVED in #25)
 

@@ -23,6 +23,7 @@ from boligregner.models import (
     LoanComponent,
     LoanSpec,
     LoanType,
+    TaxDeduction,
 )
 
 # ─── Primitive unit tests ────────────────────────────────────────────
@@ -1281,7 +1282,8 @@ REFERENCE_CASES: list[dict] = [
     # ── Oct 2026: 2.5M provenu, pure realkredit ───────────────────
     #
     # Bidrag is tax-deductible for all loan types.
-    # rente_total = (interest + bidrag) × (1 − tax_rate).
+    # rente_total = (interest + bidrag) × (1 − tax_rate). The site appears to
+    # use this flat rate without the yearly limit, so every case asks for FLAT.
     #
     # Append one dict to REFERENCE_CASES to add a case.
     # ── F1 oktober, 31-yr flexlån ──────────────────────────────────
@@ -1292,6 +1294,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 10),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1",
@@ -1357,6 +1360,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 10),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="4% fixed",
@@ -1423,6 +1427,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 10),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F5",
@@ -1490,6 +1495,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 10),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1",
@@ -1555,6 +1561,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 10),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="1% fixed",
@@ -1606,6 +1613,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 10),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="CITA",
@@ -1661,6 +1669,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 20",
@@ -1726,6 +1735,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 25",
@@ -1791,6 +1801,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 30",
@@ -1856,6 +1867,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="Fast 5% 20",
@@ -1905,6 +1917,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="Fast 5% 21",
@@ -1954,6 +1967,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="Fast 5% 22",
@@ -2003,6 +2017,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="Fast 5% 23",
@@ -2052,6 +2067,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="Fast 5% 25",
@@ -2101,6 +2117,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 22),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="Fast 5% 30",
@@ -2153,6 +2170,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 24),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 T 21",
@@ -2219,6 +2237,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 24),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 T 22",
@@ -2259,6 +2278,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 24),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 T 23",
@@ -2299,6 +2319,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 24),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 T 24",
@@ -2339,6 +2360,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 24),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 T 25",
@@ -2379,6 +2401,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2023, 4, 24),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1 T 30",
@@ -2422,6 +2445,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="FIXED",
@@ -2481,6 +2505,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="FIXED",
@@ -2540,6 +2565,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="FIXED",
@@ -2599,6 +2625,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="FIXED",
@@ -2664,6 +2691,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="CITA",
@@ -2731,6 +2759,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="CITA",
@@ -2792,6 +2821,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1",
@@ -2851,6 +2881,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1",
@@ -2916,6 +2947,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F1",
@@ -2981,6 +3013,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F3",
@@ -3046,6 +3079,7 @@ REFERENCE_CASES: list[dict] = [
             start_date=date(2026, 10, 11),
             horizon_years=5,
             tax_rate=Decimal("0.336"),
+            tax_deduction=TaxDeduction.FLAT,
             alternatives=[
                 FinancingAlternative(
                     label="F3",
@@ -3498,20 +3532,18 @@ class TestReferenceOrdering:
         )
 
 
-# ─── Tax deduction (rentefradrag) with a yearly limit ────────────────
+# ─── Tax deduction (rentefradrag) ────────────────────────────────────
 
 
 class TestTaxDeduction:
     """The invented 5,000,000 kr. loan at 4% with 0.45% bidrag is interest-only,
     so every year of the first ten has 200,000 kr. interest and 22,500 kr.
-    bidrag. For a couple the tax value is
-    100,000 × 0.336 + 122,500 × 0.256 = 64,960 kr. per year.
-    """
+    bidrag. The tax value per year is:
 
-    COUPLE = {
-        "tax_rate_above_limit": Decimal("0.256"),
-        "tax_deduction_limit": Decimal(100000),
-    }
+    one person   50,000 × 0.336 + 172,500 × 0.256 = 60,960 kr.
+    couple      100,000 × 0.336 + 122,500 × 0.256 = 64,960 kr.
+    flat        222,500 × 0.336                   = 74,760 kr.
+    """
 
     @staticmethod
     def _loan(share="1", **overrides) -> LoanSpec:
@@ -3529,12 +3561,12 @@ class TestTaxDeduction:
         )
 
     @staticmethod
-    def _input(*loans, provenu=5_000_000, **tax) -> CalculatorInput:
+    def _input(*loans, provenu=5_000_000, **overrides) -> CalculatorInput:
         return CalculatorInput(
             desired_provenu=Decimal(provenu),
             start_date=date(2026, 1, 1),
             alternatives=[FinancingAlternative(label="A", components=list(loans))],
-            **tax,
+            **overrides,
         )
 
     @staticmethod
@@ -3542,13 +3574,23 @@ class TestTaxDeduction:
         return result_part.ydelse_before_tax - result_part.ydelse_after_tax
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
-    def test_across_limit_matches_hand_arithmetic(self, ppy):
-        inp = self._input(self._loan(payments_per_year=ppy), **self.COUPLE)
+    @pytest.mark.parametrize(
+        ("tax", "tax_value"),
+        [
+            ({}, 60960),
+            ({"tax_deduction": "one_person"}, 60960),
+            ({"tax_deduction": "couple"}, 64960),
+            ({"tax_deduction": "flat"}, 74760),
+        ],
+        ids=["default", "one_person", "couple", "flat"],
+    )
+    def test_across_limit_matches_hand_arithmetic(self, ppy, tax, tax_value):
+        inp = self._input(self._loan(payments_per_year=ppy), **tax)
         result = calculate(inp)
         alt = result.alternatives[0]
-        assert round(self._tax_value(alt) * ppy, 6) == 64960
+        assert round(self._tax_value(alt) * ppy, 6) == tax_value
 
-        after_tax_cost = 222500 - 64960
+        after_tax_cost = 222500 - tax_value
         row = _horizon_row(result, 0, Decimal(0))
         assert row.ydelse_start == alt.ydelse_after_tax
         assert round(row.ydelse_slut * ppy, 6) == after_tax_cost
@@ -3560,7 +3602,11 @@ class TestTaxDeduction:
 
     def test_shock_moves_interest_across_limit(self):
         """2,000,000 kr.: 89,000 kr. per year at 4%, 129,000 kr. at 6%."""
-        result = calculate(self._input(self._loan(), provenu=2_000_000, **self.COUPLE))
+        result = calculate(
+            self._input(
+                self._loan(), provenu=2_000_000, tax_deduction=TaxDeduction.COUPLE
+            )
+        )
         unchanged = _horizon_row(result, 0, Decimal(0))
         shocked = _horizon_row(result, 0, Decimal("0.02"))
         assert round(unchanged.rente_total, 6) == 5 * (89000 - 29904)
@@ -3570,7 +3616,9 @@ class TestTaxDeduction:
     def test_limit_applies_to_each_year(self):
         """An amortizing loan that drops below the limit gets tax_rate from then on."""
         inp = self._input(
-            self._loan(interest_only_years=0), provenu=2_500_000, **self.COUPLE
+            self._loan(interest_only_years=0),
+            provenu=2_500_000,
+            tax_deduction=TaxDeduction.COUPLE,
         )
         years = amortization_schedule(inp, 0).years
         assert years[0].rente + years[0].bidrag > 100000
@@ -3586,12 +3634,23 @@ class TestTaxDeduction:
         five_years = sum(y.ydelse_after_tax for y in years[:5])
         assert round(row.ydelse_total, 6) == round(five_years, 6)
 
-    def test_below_limit_equals_no_limit(self):
+    def test_below_limit_all_choices_agree(self):
+        """1,000,000 kr.: 44,500 kr. in the first year."""
         loan = self._loan(interest_only_years=0)
-        limited = calculate(self._input(loan, provenu=2_000_000, **self.COUPLE))
-        flat = calculate(self._input(loan, provenu=2_000_000))
-        assert limited.alternatives == flat.alternatives
-        assert _horizon_row(limited, 0, Decimal(0)) == _horizon_row(flat, 0, Decimal(0))
+        one_person, couple, flat = (
+            calculate(self._input(loan, provenu=1_000_000, tax_deduction=choice))
+            for choice in TaxDeduction
+        )
+        assert one_person.alternatives == couple.alternatives == flat.alternatives
+        rows = [_horizon_row(r, 0, Decimal(0)) for r in (one_person, couple, flat)]
+        assert rows[0] == rows[1] == rows[2]
+
+    def test_rate_above_limit_is_never_negative(self):
+        """50,000 × 0.05 = 2,500 kr.; the rest has no tax value."""
+        alt = calculate(
+            self._input(self._loan(), tax_rate=Decimal("0.05"))
+        ).alternatives[0]
+        assert round(self._tax_value(alt) * 4, 6) == 2500
 
     def test_two_loans_share_one_limit(self):
         """Realkredit 71,200 kr. (quarterly) + bank 54,000 kr. (monthly): each
@@ -3606,7 +3665,7 @@ class TestTaxDeduction:
                 payments_per_year=12,
             ),
             provenu=2_500_000,
-            **self.COUPLE,
+            tax_deduction=TaxDeduction.COUPLE,
         )
         result = calculate(inp)
         alt = result.alternatives[0]
@@ -3625,30 +3684,17 @@ class TestTaxDeduction:
         loan = self._loan(
             loan_type=LoanType.T, interest_only_years=0, fixed_ydelse=Decimal(80000)
         )
-        alt = calculate(self._input(loan, **self.COUPLE)).alternatives[0]
+        alt = calculate(
+            self._input(loan, tax_deduction=TaxDeduction.COUPLE)
+        ).alternatives[0]
         assert alt.ydelse_before_tax == 80000 + Decimal(22500) / 4
         assert round(self._tax_value(alt) * 4, 6) == 64960
 
-    def test_default_deducts_bidrag_at_one_rate(self):
-        inp = self._input(self._loan())
-        alt = calculate(inp).alternatives[0]
-        assert self._tax_value(alt) * 4 == 222500 * Decimal("0.336")
-        year = amortization_schedule(inp, 0).years[0]
-        assert year.rente_after_tax == 200000 * (1 - Decimal("0.336"))
-
-    @pytest.mark.parametrize("field", list(COUPLE))
-    def test_limit_and_rate_above_belong_together(self, field):
-        with pytest.raises(ValueError, match="must be set together"):
-            self._input(self._loan(), **{field: self.COUPLE[field]})
-
-    def test_mcp_tool_passes_the_limit_on(self):
+    def test_mcp_tool_passes_the_choice_on(self):
         from boligregner.mcp_server import calculate_mortgage
 
-        limit = {"tax_rate_above_limit": 0.256, "tax_deduction_limit": 50000.0}
-        result = calculate_mortgage(preset="default", **limit)
+        result = calculate_mortgage(preset="default", tax_deduction="couple")
         expected = calculate(
-            PRESETS["default"].model_copy(
-                update={k: Decimal(str(v)) for k, v in limit.items()}
-            )
+            PRESETS["default"].model_copy(update={"tax_deduction": TaxDeduction.COUPLE})
         )
         assert result == expected.model_dump(mode="json")

@@ -30,6 +30,7 @@ from .models import (
     LoanComponent,
     LoanSpec,
     LoanType,
+    TaxDeduction,
 )
 
 # The server instance.  Importable as ``from boligregner.mcp_server import mcp``.
@@ -120,21 +121,14 @@ class MortgageInput(BaseModel):
     )
     tax_rate: float | None = Field(
         default=None,
-        description="Tax value of interest + bidrag, e.g. 0.336 = 33.6%. Applies "
-        "up to tax_deduction_limit when that is set.",
+        description="Tax value of interest + bidrag up to the yearly limit, "
+        "e.g. 0.336 = 33.6%.",
     )
-    tax_rate_above_limit: float | None = Field(
+    tax_deduction: TaxDeduction | None = Field(
         default=None,
-        ge=0,
-        le=1,
-        description="Tax value of interest + bidrag above tax_deduction_limit, "
-        "e.g. 0.256. Set it together with tax_deduction_limit.",
-    )
-    tax_deduction_limit: float | None = Field(
-        default=None,
-        ge=0,
-        description="Yearly limit in kr. for tax_rate, for all loans of an "
-        "alternative together: 50000 (one person) or 100000 (married couple).",
+        description="Yearly limit for tax_rate: 'one_person' (50,000 kr., default), "
+        "'couple' (100,000 kr.) or 'flat' (no limit, as boligregner.dk appears "
+        "to do). Interest + bidrag above the limit get tax_rate minus 0.08.",
     )
     rate_shocks: list[float] | None = Field(
         default=None,
@@ -248,15 +242,8 @@ def _build_input_inner(args: MortgageInput) -> CalculatorInput:
         if args.tax_rate is not None
         else (base.tax_rate if base is not None else Decimal("0.336"))
     )
-    tax_rate_above_limit = (
-        _to_decimal(args.tax_rate_above_limit)
-        if args.tax_rate_above_limit is not None
-        else (base.tax_rate_above_limit if base is not None else None)
-    )
-    tax_deduction_limit = (
-        _to_decimal(args.tax_deduction_limit)
-        if args.tax_deduction_limit is not None
-        else (base.tax_deduction_limit if base is not None else None)
+    tax_deduction = args.tax_deduction or (
+        base.tax_deduction if base is not None else TaxDeduction.ONE_PERSON
     )
     if args.rate_shocks is not None:
         rate_shocks = [_to_decimal(s) for s in args.rate_shocks]
@@ -291,8 +278,7 @@ def _build_input_inner(args: MortgageInput) -> CalculatorInput:
         start_date=start,
         horizon_years=horizon_years,
         tax_rate=tax_rate,
-        tax_rate_above_limit=tax_rate_above_limit,
-        tax_deduction_limit=tax_deduction_limit,
+        tax_deduction=tax_deduction,
         rate_shocks=rate_shocks,
         ejendomsvaerdi=ejendomsvaerdi,
         ejendomstype=ejendomstype,
@@ -313,8 +299,7 @@ def calculate_mortgage(
     preset: str | None = None,
     ejendomsvaerdi: float | None = None,
     ejendomstype: str | None = None,
-    tax_rate_above_limit: float | None = None,
-    tax_deduction_limit: float | None = None,
+    tax_deduction: TaxDeduction | None = None,
 ) -> dict[str, Any]:
     """Calculate Danish mortgage financing alternatives with 5-year horizon
     analysis. Returns comparison table and periodeomkostninger for -2%/0%/+2%
@@ -340,7 +325,7 @@ def calculate_mortgage(
     horizon_years:
         Horizon period for the analysis (default 5).
     tax_rate:
-        Tax value of interest + bidrag (default 0.336).
+        Tax value of interest + bidrag up to the yearly limit (default 0.336).
     rate_shocks:
         Rate-shock scenarios (default [-0.02, 0, 0.02]).
     preset:
@@ -351,18 +336,17 @@ def calculate_mortgage(
     ejendomstype:
         Property type: ``"private"`` (80% LTV), ``"leisure"`` (75%), or
         ``"business"`` (70%). Required when ejendomsvaerdi is set.
-    tax_rate_above_limit, tax_deduction_limit:
-        Set both to apply the Danish limit: ``tax_rate`` covers the first
-        ``tax_deduction_limit`` kr. of interest + bidrag per year (50000 for
-        one person, 100000 for a married couple), ``tax_rate_above_limit``
-        (``tax_rate`` minus 0.08) covers the rest. Default: no limit.
+    tax_deduction:
+        Yearly limit for ``tax_rate``: ``"one_person"`` (50,000 kr. of interest
+        + bidrag, default), ``"couple"`` (100,000 kr.) or ``"flat"`` (no limit,
+        as boligregner.dk appears to do). The rest gets ``tax_rate`` minus 0.08.
 
     Returns
     -------
     dict
         The full calculation result: ``desired_provenu``, ``start_date``,
-        ``horizon_date``, ``tax_rate``, ``alternatives`` (one summary per
-        alternative), and ``horizon_analyses`` (one per alternative, each with
+        ``horizon_date``, ``tax_rate``, ``tax_deduction``, ``alternatives`` (one
+        summary per alternative), and ``horizon_analyses`` (one per alternative, each with
         a scenario row per rate shock).
     """
     # Validate the flat arguments through the Pydantic input model, which also
@@ -378,10 +362,8 @@ def calculate_mortgage(
         raw["horizon_years"] = horizon_years
     if tax_rate is not None:
         raw["tax_rate"] = tax_rate
-    if tax_rate_above_limit is not None:
-        raw["tax_rate_above_limit"] = tax_rate_above_limit
-    if tax_deduction_limit is not None:
-        raw["tax_deduction_limit"] = tax_deduction_limit
+    if tax_deduction is not None:
+        raw["tax_deduction"] = tax_deduction
     if rate_shocks is not None:
         raw["rate_shocks"] = rate_shocks
     if preset is not None:

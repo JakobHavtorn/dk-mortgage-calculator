@@ -24,6 +24,8 @@ from decimal import ROUND_CEILING, Decimal, getcontext
 
 from .models import (
     LTV_BRACKETS,
+    TAX_NEDSLAG,
+    TAX_NEDSLAG_LIMITS,
     AlternativeSummary,
     CalculatorInput,
     CalculatorResult,
@@ -621,22 +623,17 @@ def _aap(
 class _TaxRule:
     """Tax value of the interest + bidrag that one alternative pays in a year.
 
-    The tax value is ``rate`` up to ``limit`` and ``rate_above_limit`` on the
-    rest. Without a limit, ``rate`` applies to every krone. The limit covers
+    The tax value is ``rate`` up to ``limit`` and ``rate`` minus the nedslag on
+    the rest. Without a limit, ``rate`` applies to every krone. The limit covers
     all loans of the alternative together, so callers pass the sum over loans.
     """
 
     rate: Decimal
-    rate_above_limit: Decimal | None = None
-    limit: Decimal | None = None
+    limit: Decimal | None
 
     @classmethod
     def from_input(cls, input: CalculatorInput) -> _TaxRule:
-        return cls(
-            rate=input.tax_rate,
-            rate_above_limit=input.tax_rate_above_limit,
-            limit=input.tax_deduction_limit,
-        )
+        return cls(input.tax_rate, TAX_NEDSLAG_LIMITS[input.tax_deduction])
 
     def average_rate(self, deductible_per_year: Decimal) -> Decimal:
         """Tax value per krone of a year's interest + bidrag.
@@ -644,16 +641,11 @@ class _TaxRule:
         Each loan's share of the tax value is its own interest + bidrag times
         this rate, so the shares add up to the total.
         """
-        if (
-            self.limit is None
-            or self.rate_above_limit is None
-            or deductible_per_year <= self.limit
-        ):
+        if self.limit is None or deductible_per_year <= self.limit:
             return self.rate
+        rate_above_limit = max(self.rate - TAX_NEDSLAG, _ZERO)
         above = deductible_per_year - self.limit
-        return (
-            self.limit * self.rate + above * self.rate_above_limit
-        ) / deductible_per_year
+        return (self.limit * self.rate + above * rate_above_limit) / deductible_per_year
 
 
 def _payments_after_tax(
@@ -1248,8 +1240,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         start_date=input.start_date,
         horizon_date=horizon_date,
         tax_rate=input.tax_rate,
-        tax_rate_above_limit=input.tax_rate_above_limit,
-        tax_deduction_limit=input.tax_deduction_limit,
+        tax_deduction=input.tax_deduction,
         alternatives=alt_summaries,
         horizon_analyses=horizon_analyses,
     )

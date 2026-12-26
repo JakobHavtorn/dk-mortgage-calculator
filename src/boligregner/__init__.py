@@ -8,6 +8,7 @@ from .models import (
     LoanComponent,
     LoanSpec,
     LoanType,
+    TaxDeduction,
 )
 
 __all__ = [
@@ -19,4 +20,5 @@ __all__ = [
     "LoanSpec",
     "LoanType",
     "LoanComponent",
+    "TaxDeduction",
 ]
