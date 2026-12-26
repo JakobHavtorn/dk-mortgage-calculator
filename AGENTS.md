@@ -27,11 +27,11 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 All realkredit loans fall into two classes:
 
 - **Kontantlån** (F1/F3/F5, T, CITA/CIBOR/DESTR, and FIXED with `coupon_rate` set): hovedstol = kursværdi at par =
-  `round_up_1000(provenu + udst.omk)`. Amortization runs on this par hovedstol.
+  `provenu + udst.omk`. Amortization runs on this par hovedstol.
   `obligationshovedstol` (the nominal bond amount) is tracked separately for bond
   pricing and redemption. `kursvaerdi = hovedstol` (at par).
 - **Obligationslån** (FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
-  `round_up_1000(provenu / (kurs/100 - issue_costs_pct))`. The standard derivation.
+  `provenu / (kurs/100 - issue_costs_pct)`. The standard derivation.
 
 Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
@@ -51,6 +51,8 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 ## Key constraints
 
 ### Monetary values
+Keep full precision in every calculation and response value; round only for display. This includes hovedstol, which boligregner.dk rounds to whole thousands.
+
 All monetary values in the engine are `Decimal`. Never use `float` for money. The `decimal` module's `ln()` and `ROUND_CEILING` are used for precision-critical calculations like `_solve_for_n()`.
 
 ### Backward compatibility

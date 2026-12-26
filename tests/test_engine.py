@@ -55,13 +55,13 @@ class TestAnnuity:
 
 class TestHovedstol:
     def test_par_price_no_costs(self):
-        # Price 100, no costs: hovedstol == provenu (rounded to 1000s)
-        h, _, _ = _hovedstol_for_provenu(Decimal(2500000), Decimal(100), Decimal(0))
+        # Price 100, no costs: hovedstol == provenu
+        h, _ = _hovedstol_for_provenu(Decimal(2500000), Decimal(100), Decimal(0))
         assert h == Decimal(2500000)
 
     def test_discount_obligation(self):
         # Price 94.52, ~1.71% costs: hovedstol should be ~2.694M for 2.5M provenu
-        h, _, _ = _hovedstol_for_provenu(
+        h, _ = _hovedstol_for_provenu(
             Decimal(2500000), Decimal("94.52"), Decimal("0.0171")
         )
         # Should be ~2.694M (matching boligregner Alt 3)
@@ -73,18 +73,18 @@ class TestHovedstol:
 
     def test_kontantlaan_at_par(self):
         # Kontantlån (flexlån): derive at par regardless of bond kurs.
-        # provenu=2.500.000, nominal udst.omk=46.844 → hovedstol=2.547.000
-        h, oblig, _ = _hovedstol_for_provenu(
+        # provenu=2.500.000, nominal udst.omk=46.844 → hovedstol=2.546.844
+        h, oblig = _hovedstol_for_provenu(
             Decimal(2500000),
             Decimal("91.36"),
             Decimal(0),
             issue_costs_nominal=Decimal(46844),
             kontantlaan=True,
         )
-        assert h == Decimal(2500000) + Decimal(46844)
+        assert h == Decimal(2546844)
         # obligationshovedstol at kurs 91.36 is larger
         assert oblig > h
-        assert abs(oblig - Decimal(2788000)) < Decimal(5000)
+        assert oblig == Decimal(2546844) / Decimal("0.9136")
 
 
 class TestIRR:
@@ -693,51 +693,74 @@ class TestHovedstolDerivation:
 
     def test_f3_flexlaan_provenu_to_hovedstol(self):
         """F3: provenu=1.875.578, price=95.63, issue_pct=1.8511% → 2.000.000."""
-        h, _, _ = _hovedstol_for_provenu(
+        h, _ = _hovedstol_for_provenu(
             Decimal(1875578), Decimal("95.63"), Decimal("0.018511")
         )
         assert h == Decimal(2000000)
 
     def test_f5_flexlaan_provenu_to_hovedstol(self):
         """F5: provenu=1.790.378, price=91.43, issue_pct=1.9114% → 2.000.000."""
-        h, _, _ = _hovedstol_for_provenu(
+        h, _ = _hovedstol_for_provenu(
             Decimal(1790372), Decimal("91.43"), Decimal("0.019114")
         )
         assert h == Decimal(2000000)
 
     def test_4pct_fixed_provenu_to_hovedstol(self):
-        """4% fixed: provenu=1.965.428, price=93.76, issue_pct=1.7577% → ~2.137.000."""
-        h, _, _ = _hovedstol_for_provenu(
+        """4% fixed: provenu=1.965.428, price=93.76, issue_pct=1.7577% → ~2.136.000."""
+        h, _ = _hovedstol_for_provenu(
             Decimal(1965428), Decimal("93.76"), Decimal("0.017577")
         )
-        # Engine rounds up to 2.137.000 (1k diff from 2.136.000)
         assert abs(h - Decimal(2136000)) < Decimal(2000), (
             f"hovedstol {h} should be within 2000 of 2.136.000"
         )
 
     def test_par_price_no_costs_exact(self):
         """Par price (100), no issue costs: hovedstol == provenu."""
-        h, _, _ = _hovedstol_for_provenu(Decimal(2500000), Decimal(100), Decimal(0))
+        h, _ = _hovedstol_for_provenu(Decimal(2500000), Decimal(100), Decimal(0))
         assert h == Decimal(2500000)
 
     def test_discount_price_with_costs(self):
         """Discount price with issue costs: provenu=2.500.000, price=95, issue_pct=1.5%."""
-        h, _, _ = _hovedstol_for_provenu(
-            Decimal(2500000), Decimal(95), Decimal("0.015")
+        h, _ = _hovedstol_for_provenu(Decimal(2500000), Decimal(95), Decimal("0.015"))
+        assert h == Decimal(2500000) / Decimal("0.935")
+
+    @pytest.mark.parametrize("loan_type", [LoanType.FIXED, LoanType.F5])
+    @pytest.mark.parametrize(
+        "costs",
+        [
+            {"issue_costs_pct": Decimal("0.0171")},
+            {"issue_costs_nominal": Decimal(46844)},
+        ],
+    )
+    def test_kontant_equals_desired_provenu(self, loan_type, costs):
+        """The loan pays out the desired provenu, for each loan class and cost mode."""
+        provenu = Decimal(2500123)
+        inp = CalculatorInput(
+            desired_provenu=provenu,
+            start_date=date(2026, 10, 10),
+            alternatives=[
+                FinancingAlternative(
+                    label="loan",
+                    components=[
+                        LoanSpec(
+                            component=LoanComponent.REALKREDIT,
+                            loan_type=loan_type,
+                            rate=Decimal("0.04"),
+                            price=Decimal("93.84"),
+                            maturity_years=30,
+                            provenu_share=Decimal(1),
+                            **costs,
+                        )
+                    ],
+                )
+            ],
         )
-        # The formula gives a deterministic result; allow up to 5000 kr
-        # tolerance for the quantization to nearest 1000.
-        expected = Decimal(2500000) / (Decimal(95) / Decimal(100) - Decimal("0.015"))
-        expected_rounded = (expected / Decimal(1000)).to_integral_value(
-            rounding="ROUND_CEILING"
-        ) * Decimal(1000)
-        assert abs(h - expected_rounded) < Decimal(5000), (
-            f"hovedstol {h} should be within 5000 of {expected_rounded}"
-        )
+        kontant = calculate(inp).alternatives[0].components[0].kontant
+        assert abs(kontant - provenu) < Decimal("0.000001")
 
     def test_kontantlaan_f5_oct8_reference(self):
         """F5 kontantlån: provenu=2.500.133, kurs=91.30 → hovedstol 2.547.000."""
-        h, oblig, _ = _hovedstol_for_provenu(
+        h, oblig = _hovedstol_for_provenu(
             Decimal(2500133),
             Decimal("91.30"),
             Decimal(0),
@@ -749,7 +772,7 @@ class TestHovedstolDerivation:
 
     def test_kontantlaan_f1_oct8_reference(self):
         """F1 kontantlån: provenu=2.500.643, kurs=98.26 → hovedstol 2.545.000."""
-        h, _oblig, _ = _hovedstol_for_provenu(
+        h, _oblig = _hovedstol_for_provenu(
             Decimal(2500643),
             Decimal("98.26"),
             Decimal(0),
@@ -1406,7 +1429,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),  # 0.2% — engine rounds to nearest 1000
+            "hovedstol": Decimal("0.002"),  # ref is a whole thousand
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.005"),
             "horizon_rente": Decimal("0.02"),
@@ -1648,7 +1671,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),  # ~0.1% — ref is rounded to nearest 1000
+            "hovedstol": Decimal("0.001"),  # ref is a whole thousand
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.005"),
             "horizon_rente": Decimal("0.05"),  # wider due to unknown margin split
@@ -1889,7 +1912,7 @@ REFERENCE_CASES: list[dict] = [
         "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
-            "hovedstol": Decimal(2686000),  # ~2 000 kr off (rounding)
+            "hovedstol": Decimal(2686000),
             "ydelse": Decimal(18508),  # monthly-equiv
             "aap": Decimal("0.0557"),  # effective annual
             "horizon_0pct": {
@@ -2487,7 +2510,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.0015"),  # ~0.1% — ref is rounded; raw value is 0.103% off
+            "hovedstol": Decimal("0.0015"),  # engine is 0.103% below ref
             "aap": Decimal("0.005"),
             "horizon_rente": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
@@ -2547,7 +2570,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.0015"),  # ~0.1% — ref is rounded; raw value is 0.103% off
+            "hovedstol": Decimal("0.0015"),  # engine is 0.103% below ref
             "aap": Decimal("0.005"),
             "horizon_rente": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
@@ -2607,7 +2630,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.0015"),  # ~0.1% — ref is rounded; raw value is 0.103% off
+            "hovedstol": Decimal("0.0015"),  # engine is 0.103% below ref
             "aap": Decimal("0.005"),
             "horizon_rente": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),

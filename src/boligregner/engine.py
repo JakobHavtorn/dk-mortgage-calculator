@@ -442,7 +442,7 @@ def _hovedstol_for_provenu(
     issue_costs_nominal: Decimal | None = None,
     *,
     kontantlaan: bool = False,
-) -> tuple[Decimal, Decimal, Decimal]:
+) -> tuple[Decimal, Decimal]:
     """Given a desired net cash (provenu), derive (hovedstol, obligationshovedstol).
 
     For kontantlån (kontantlaan=True): hovedstol is derived at par (price=100).
@@ -461,14 +461,14 @@ def _hovedstol_for_provenu(
         provenu = hovedstol * P/100 − nominal
         → hovedstol = (provenu + nominal) / (P/100)
 
-    Returns the full-precision hovedstol for use in all downstream
-    calculations (annuity, bidrag, ÅOP, horizon).  Display-layer
-    rounding (templates) handles presentation.
+    Both values keep full precision, so the loan pays out exactly the desired
+    provenu. boligregner.dk instead rounds hovedstol to whole thousands.
+    Only the templates round, for display.
     """
     if kontantlaan:
         # Kontantlån: amortize at par (price=100), derive obligationshovedstol separately.
         if issue_costs_nominal is not None and issue_costs_nominal > _ZERO:
-            raw_hoved = desired_provenu + issue_costs_nominal
+            hovedstol = desired_provenu + issue_costs_nominal
         else:
             net_factor = _ONE - issue_costs_pct
             if net_factor <= _ZERO:
@@ -476,16 +476,15 @@ def _hovedstol_for_provenu(
                     f"Issue costs {issue_costs_pct} >= 1.0; "
                     "cannot derive kontantlån hovedstol"
                 )
-            raw_hoved = desired_provenu / net_factor
-        hovedstol = raw_hoved
+            hovedstol = desired_provenu / net_factor
 
         # Obligationshovedstol: bond face value at the actual issue price.
         price_factor = price / _HUNDRED
         if price_factor > _ZERO:
-            obligationshovedstol = raw_hoved / price_factor
+            obligationshovedstol = hovedstol / price_factor
         else:
             obligationshovedstol = hovedstol  # at par when price=0 (shouldn't happen)
-        return hovedstol, obligationshovedstol, raw_hoved
+        return hovedstol, obligationshovedstol
 
     # Obligationslån: hovedstol = obligationshovedstol (bond face value).
     if issue_costs_nominal is not None and issue_costs_nominal > _ZERO:
@@ -494,7 +493,7 @@ def _hovedstol_for_provenu(
             raise ValueError(
                 f"Price {price} must be positive to derive hovedstol with nominal issue costs"
             )
-        raw = (desired_provenu + issue_costs_nominal) / price_factor
+        hovedstol = (desired_provenu + issue_costs_nominal) / price_factor
     else:
         net_factor = price / _HUNDRED - issue_costs_pct
         if net_factor <= _ZERO:
@@ -502,8 +501,8 @@ def _hovedstol_for_provenu(
                 f"Price {price} minus issue costs {issue_costs_pct} yields non-positive provenu; "
                 "cannot derive hovedstol"
             )
-        raw = desired_provenu / net_factor
-    return raw, raw, raw
+        hovedstol = desired_provenu / net_factor
+    return hovedstol, hovedstol
 
 
 def _qceil(x: Decimal) -> Decimal:
@@ -596,9 +595,7 @@ def _aap(
         cfs += [-payment] * n_months
     else:
         bidrag_charge = (
-            bidragssats * hovedstol / Decimal(ppy)
-            if bidragssats > _ZERO
-            else _ZERO
+            bidragssats * hovedstol / Decimal(ppy) if bidragssats > _ZERO else _ZERO
         )
         periodic_flows = list(
             _amortize(
@@ -682,7 +679,7 @@ def _compute_component(
     applies it once it knows them all.
     """
     kontantlaan = _is_kontantlaan(spec)
-    hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
+    hovedstol, obligationshovedstol = _hovedstol_for_provenu(
         component_provenu,
         spec.price,
         spec.issue_costs_pct,
@@ -701,7 +698,7 @@ def _compute_component(
         kursvaerdi = hovedstol
     else:
         # Obligationslån: kursværdi = hovedstol × kurs / 100 (= provenu + udstedelse)
-        kursvaerdi = raw_hovedstol * spec.price / _HUNDRED
+        kursvaerdi = hovedstol * spec.price / _HUNDRED
     if spec.issue_costs_nominal is not None and spec.issue_costs_nominal > _ZERO:
         udstedelse = spec.issue_costs_nominal
     else:
@@ -1309,10 +1306,12 @@ def amortization_schedule(
         comp_monthly.append((monthly, ppy, bidrag_charge))
 
     # n_years: max of nominal maturity and actual T-lån term (ceil to years)
-    n_years = int(max(
-        max(spec.maturity_years for spec in alt.components),
-        max((len(m) + p - 1) // p for m, p, _ in comp_monthly),
-    ))
+    n_years = int(
+        max(
+            max(spec.maturity_years for spec in alt.components),
+            max((len(m) + p - 1) // p for m, p, _ in comp_monthly),
+        )
+    )
 
     years: list[AmortizationYear] = []
     for year in range(1, n_years + 1):

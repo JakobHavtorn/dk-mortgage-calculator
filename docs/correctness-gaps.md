@@ -10,9 +10,9 @@ This document is the single source of truth for measured numeric
 deviations between the engine and boligregner.dk reference data.
 GitHub issue #26 has been closed in favour of this document.
 
-## Current state (main, post-PR #37)
+## Current state (post-PR #39)
 
-32 reference cases, 500 tests collected (295 passed, 205 skipped).
+32 reference cases, 523 tests collected (318 passed, 205 skipped).
 All three identified gaps have been addressed. No actionable gaps
 remain — all deviations are within the 0.5 pp absolute test tolerance.
 
@@ -202,19 +202,25 @@ shape, so any rate-path timing difference has a larger effect on the
 separate root cause, but it identifies afdragsfrihed cases as
 higher-sensitivity to rate-path fixes.
 
-### 4. Fixed-rate obligationshovedstol rounding
+### 4. Hovedstol: whole thousands and fixed-rate bias
 
 | Cases | Metric | Dev |
 |---|---|---|
-| fixed_4pct, fixed_1pct_6m | Hovedstol | −2,000 (−0.07%) |
-| fixed_5pct_*_afr (3 cases) | Hovedstol | −3,000 to −12,000 (−0.08% to −0.10%) |
-| fixed_5pct_premium | Hovedstol | −2,000 (−0.08%) |
+| fixed_4pct, fixed_5pct_premium | Hovedstol | −2,848, −2,410 (−0.10%) |
+| apr2023_fast5_* (6 cases) | Hovedstol | −2,605 to −2,816 (−0.10%) |
+| fixed_5pct_*_afr (3 cases) | Hovedstol | −3,685 to −12,617 (−0.10%) |
+| cita_30, cita_30_6m, cita_30_afr_12m | Hovedstol | +785 to +3,762 (+0.03%) |
 
-Every FIXED obligationslån case shows a small negative hovedstol
-bias — the engine rounds down where boligregner.dk rounds differently.
-This is a `round_up_1000` vs boligregner.dk rounding difference in the
-obligationshovedstol derivation (`provenu / (kurs/100 − issue_costs)`).
-All within 0.10% — rounding noise, not a model difference.
+Two causes contribute:
+
+- **Rounding (deliberate difference).** boligregner.dk uses a hovedstol in
+  whole thousands for its calculations: in the reference cases, 5-year
+  afdrag + restgæld equals a whole thousand exactly. The engine keeps full
+  precision, so that the loan pays out exactly the desired provenu.
+- **Fixed-rate bias (unexplained).** Every obligationslån case is about
+  0.10% low, across loan sizes from 2.5M to 12.2M. Rounding cannot explain a
+  deviation above 1,000 kr. A price deduction or fee that the engine does not
+  model is a possible cause.
 
 ### Sub-0.5% residuals
 
