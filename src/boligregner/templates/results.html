@@ -683,7 +683,7 @@ const LOAN_TYPES = [
   { value: 'cibor', label: 'CIBOR (variabel)' },
 ];
 
-// Loan types that have a kurs/price (only fixed obligations trade at a discount)
+// Loan types that have a kurs (only fixed obligations trade at a discount)
 const TYPES_WITH_KURS = ['fixed'];
 
 // Reference-rate loan types (need reference_rate + margin instead of direct rate)
@@ -937,7 +937,7 @@ function buildAltBlock(alt, idx, isNew) {
     }
     // Kurs field — only for FIXED
     if (TYPES_WITH_KURS.includes(rt)) {
-      html += '<div class="form-field"><label>Kurs</label><input class="comp-price" type="number" step="0.01" min="0.01" max="200" value="' + escapeHtml(realkredit.price) + '"></div>';
+      html += '<div class="form-field"><label>Kurs</label><input class="comp-kurs" type="number" step="0.01" min="0.01" max="200" value="' + escapeHtml(realkredit.kurs) + '"></div>';
     }
     // T-lån: fixed ydelse
     if (rt === 't') {
@@ -949,8 +949,8 @@ function buildAltBlock(alt, idx, isNew) {
   html += '</div>';
 
   // Issue costs with toggle
-  const issuePct = realkredit ? realkredit.issue_costs_pct : '0';
-  const issueNominal = realkredit ? realkredit.issue_costs_nominal : null;
+  const issuePct = realkredit ? realkredit.udstedelsesomkostninger_pct : '0';
+  const issueNominal = realkredit ? realkredit.udstedelsesomkostninger_kr : null;
   const isNominalMode = issueNominal != null && Number(issueNominal) > 0;
   html += '<div class="form-row">';
   html += '<div class="form-field issue-cost-field">';
@@ -1006,8 +1006,8 @@ function syncBlockFormToAltData(block) {
       if (rateEl) realkredit.rate = String(Number(rateEl.value) / 100);
     }
     // Price
-    const priceEl = block.querySelector('.comp-price');
-    if (priceEl) realkredit.price = priceEl.value;
+    const kursEl = block.querySelector('.comp-kurs');
+    if (kursEl) realkredit.kurs = kursEl.value;
     // Fixed ydelse
     const fyEl = block.querySelector('.comp-fixed-ydelse');
     if (realkredit.loan_type === 't' && fyEl) realkredit.fixed_monthly_ydelse = fyEl.value;
@@ -1018,11 +1018,11 @@ function syncBlockFormToAltData(block) {
     const issueEl = block.querySelector('.comp-issue');
     if (issueEl) {
       if (issueEl.dataset.mode === 'nominal') {
-        realkredit.issue_costs_nominal = issueEl.value;
-        realkredit.issue_costs_pct = '0';
+        realkredit.udstedelsesomkostninger_kr = issueEl.value;
+        realkredit.udstedelsesomkostninger_pct = '0';
       } else {
-        realkredit.issue_costs_pct = String(Number(issueEl.value) / 100);
-        realkredit.issue_costs_nominal = null;
+        realkredit.udstedelsesomkostninger_pct = String(Number(issueEl.value) / 100);
+        realkredit.udstedelsesomkostninger_kr = null;
       }
     }
   }
@@ -1056,13 +1056,13 @@ function onLoanTypeChange(select) {
       if (!realkredit.reference_rate) realkredit.reference_rate = '0.0315';
       if (!realkredit.margin) realkredit.margin = '0.0025';
       realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
-      realkredit.price = '100';
+      realkredit.kurs = '100';
     } else {
       realkredit.reference_rate = null;
       realkredit.margin = null;
       if (realkredit.rate === '0' || !realkredit.rate) realkredit.rate = '0.035';
-      if (!TYPES_WITH_KURS.includes(newType)) realkredit.price = '100';
-      else if (realkredit.price === '100') realkredit.price = '94.52';
+      if (!TYPES_WITH_KURS.includes(newType)) realkredit.kurs = '100';
+      else if (realkredit.kurs === '100') realkredit.kurs = '94.52';
     }
     if (newType === 't' && !realkredit.fixed_monthly_ydelse) realkredit.fixed_monthly_ydelse = '9900';
     if (newType !== 't') realkredit.fixed_monthly_ydelse = null;
@@ -1092,11 +1092,11 @@ function toggleIssueCost(btn, mode) {
   if (mode === 'pct') {
     input.dataset.mode = 'pct';
     input.step = '0.001';
-    input.value = oldMode === 'nominal' ? (realkredit && realkredit.issue_costs_pct ? Number(realkredit.issue_costs_pct)*100 : 0) : oldVal;
+    input.value = oldMode === 'nominal' ? (realkredit && realkredit.udstedelsesomkostninger_pct ? Number(realkredit.udstedelsesomkostninger_pct)*100 : 0) : oldVal;
   } else {
     input.dataset.mode = 'nominal';
     input.step = '100';
-    input.value = oldMode === 'pct' ? (realkredit && realkredit.issue_costs_nominal ? realkredit.issue_costs_nominal : (oldVal > 0 ? Math.round(oldVal * 2500000 / 100) : 0)) : oldVal;
+    input.value = oldMode === 'pct' ? (realkredit && realkredit.udstedelsesomkostninger_kr ? realkredit.udstedelsesomkostninger_kr : (oldVal > 0 ? Math.round(oldVal * 2500000 / 100) : 0)) : oldVal;
   }
 }
 
@@ -1119,7 +1119,7 @@ function addAlt() {
   const newAlt = {
     label: 'Nyt alternativ',
     components: [
-      { component: 'realkredit', loan_type: 'f3', rate: '0.035', price: '100', maturity_years: 30, issue_costs_pct: '0.0177', issue_costs_nominal: null, redemption_price: '100', provenu_share: '1', bidragssats: '0.006', interest_only_years: 0, fixed_monthly_ydelse: null, reference_rate: null, margin: null },
+      { component: 'realkredit', loan_type: 'f3', rate: '0.035', kurs: '100', maturity_years: 30, udstedelsesomkostninger_pct: '0.0177', udstedelsesomkostninger_kr: null, indfrielseskurs: '100', provenu_share: '1', bidragssats: '0.006', interest_only_years: 0, fixed_monthly_ydelse: null, reference_rate: null, margin: null },
     ],
   };
   const block = buildAltBlock(newAlt, idx, true);
@@ -1139,9 +1139,9 @@ function addBankLoan(btn) {
   const bankShare = 0.20;
   if (realkredit) realkredit.provenu_share = String(1 - bankShare);
   altData.components.push({
-    component: 'bank', loan_type: 'f1', rate: '0.045', price: '100',
-    maturity_years: 30, issue_costs_pct: '0', issue_costs_nominal: null,
-    redemption_price: '100', provenu_share: String(bankShare),
+    component: 'bank', loan_type: 'f1', rate: '0.045', kurs: '100',
+    maturity_years: 30, udstedelsesomkostninger_pct: '0', udstedelsesomkostninger_kr: null,
+    indfrielseskurs: '100', provenu_share: String(bankShare),
     bidragssats: '0', interest_only_years: 0, fixed_monthly_ydelse: null,
     reference_rate: null, margin: null,
   });
@@ -1231,11 +1231,11 @@ function gatherFormInput() {
         realkredit.margin = null;
       }
       // Price
-      const priceEl = block.querySelector('.comp-price');
-      if (priceEl) {
-        realkredit.price = priceEl.value;
+      const kursEl = block.querySelector('.comp-kurs');
+      if (kursEl) {
+        realkredit.kurs = kursEl.value;
       } else {
-        realkredit.price = '100';
+        realkredit.kurs = '100';
       }
       // Fixed ydelse (T-lån)
       const fyEl = block.querySelector('.comp-fixed-ydelse');
@@ -1251,11 +1251,11 @@ function gatherFormInput() {
       const issueEl = block.querySelector('.comp-issue');
       if (issueEl) {
         if (issueEl.dataset.mode === 'nominal') {
-          realkredit.issue_costs_nominal = issueEl.value;
-          realkredit.issue_costs_pct = '0';
+          realkredit.udstedelsesomkostninger_kr = issueEl.value;
+          realkredit.udstedelsesomkostninger_pct = '0';
         } else {
-          realkredit.issue_costs_pct = String(Number(issueEl.value) / 100);
-          realkredit.issue_costs_nominal = null;
+          realkredit.udstedelsesomkostninger_pct = String(Number(issueEl.value) / 100);
+          realkredit.udstedelsesomkostninger_kr = null;
         }
       }
     }
@@ -1314,6 +1314,8 @@ async function recalculate() {
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
+      // Validation errors have a list as detail
+      if (Array.isArray(err.detail)) throw new Error('Beregningen er ugyldig. Et gemt link fra en ældre version virker ikke længere.');
       throw new Error(err.detail || ('HTTP ' + resp.status));
     }
     const result = await resp.json();
@@ -1397,7 +1399,7 @@ async function renderResults(result) {
     html += '<td class="num" data-key="hovedstol_' + i + '" data-value="' + Number(alt.total_hovedstol) + '">' + fmtDKK(alt.total_hovedstol) + '</td>';
     html += '<td class="num" data-key="gns_kurs_' + i + '" data-value="' + Number(alt.gns_kurs) + '">' + Number(alt.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
     html += '<td class="num" data-key="kursvaerdi_' + i + '" data-value="' + Number(alt.total_kursvaerdi) + '">' + fmtDKK(alt.total_kursvaerdi) + '</td>';
-    html += '<td class="num" data-key="udst_' + i + '" data-value="' + Number(alt.total_udstedelsesomkostning) + '">' + fmtDKK(alt.total_udstedelsesomkostning) + '</td>';
+    html += '<td class="num" data-key="udst_' + i + '" data-value="' + Number(alt.total_udstedelsesomkostninger) + '">' + fmtDKK(alt.total_udstedelsesomkostninger) + '</td>';
     html += '<td class="num" data-key="kontant_' + i + '" data-value="' + Number(alt.total_kontant) + '">' + fmtDKK(alt.total_kontant) + '</td>';
     html += '<td class="num" data-key="ydelse_bt_' + i + '" data-value="' + Number(alt.monthly_ydelse_before_tax) + '">' + fmtDKK(alt.monthly_ydelse_before_tax) + '</td>';
     let ydelseAtHtml = fmtDKK(alt.monthly_ydelse_after_tax);
@@ -1443,12 +1445,12 @@ async function renderResults(result) {
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
       html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_slut) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
-      html += '<td class="num">' + Number(sc.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
+      html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
       html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.periodeomkostning) + '</td>';
       html += '</tr>';

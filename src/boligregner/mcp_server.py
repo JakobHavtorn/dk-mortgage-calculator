@@ -20,7 +20,7 @@ from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .engine import PRESETS, calculate
 from .models import (
@@ -48,7 +48,9 @@ mcp = MCPServer(
 
 
 class _ComponentSpec(BaseModel):
-    """One loan component as supplied over the wire."""
+    """One loan component as supplied over the wire. Unknown fields are an error."""
+
+    model_config = ConfigDict(extra="forbid")
 
     component: LoanComponent = Field(..., description="'realkredit' or 'bank'.")
     loan_type: LoanType = Field(
@@ -59,13 +61,18 @@ class _ComponentSpec(BaseModel):
     rate: float = Field(
         ..., description="Nominal annual rate as a fraction, e.g. 0.04 = 4%."
     )
-    price: float = Field(
+    kurs: float = Field(
         default=100.0,
-        description="Obligation price/kurs; 100 for flexlån. "
+        description="Obligation kurs in percent of par; 100 for flexlån. "
         "E.g. 94.52 for a discounted 4% obligation.",
     )
-    maturity_years: float = Field(..., ge=1, le=40, description="Loan term in years. Supports fractional years (e.g. 20.5 = 20 years 6 months).")
-    issue_costs_pct: float = Field(
+    maturity_years: float = Field(
+        ...,
+        ge=1,
+        le=40,
+        description="Loan term in years. Supports fractional years (e.g. 20.5 = 20 years 6 months).",
+    )
+    udstedelsesomkostninger_pct: float = Field(
         default=0.0,
         description="Udstedelsesomkostninger as a fraction of hovedstol, e.g. 0.0177.",
     )
@@ -79,7 +86,7 @@ class _ComponentSpec(BaseModel):
         description="Fraction of desired_provenu this component funds. "
         "Components in one alternative should sum to 1.0.",
     )
-    redemption_price: float = Field(
+    indfrielseskurs: float = Field(
         default=100.0,
         description="Indfrielseskurs (percent of hovedstol) used in horizon payoff.",
     )
@@ -166,12 +173,12 @@ def _build_component(spec: _ComponentSpec) -> LoanSpec:
         component=spec.component,
         loan_type=spec.loan_type,
         rate=_to_decimal(spec.rate),
-        price=_to_decimal(spec.price),
+        kurs=_to_decimal(spec.kurs),
         maturity_years=spec.maturity_years,
-        issue_costs_pct=_to_decimal(spec.issue_costs_pct),
+        udstedelsesomkostninger_pct=_to_decimal(spec.udstedelsesomkostninger_pct),
         bidragssats=_to_decimal(spec.bidragssats),
         provenu_share=_to_decimal(spec.provenu_share),
-        redemption_price=_to_decimal(spec.redemption_price),
+        indfrielseskurs=_to_decimal(spec.indfrielseskurs),
     )
 
 
@@ -318,8 +325,8 @@ def calculate_mortgage(
         List of financing alternatives.  Each is ``{"label": str,
         "components": [{...}]}``; a component has ``component`` ("realkredit"
         or "bank"), ``loan_type`` ("fixed"/"f3"/"f5"/"f1"), ``rate``,
-        ``price``, ``maturity_years``, ``issue_costs_pct``, ``bidragssats``,
-        ``provenu_share``, ``redemption_price``.
+        ``kurs``, ``maturity_years``, ``udstedelsesomkostninger_pct``, ``bidragssats``,
+        ``provenu_share``, ``indfrielseskurs``.
     start_date:
         Loan start date as ``YYYY-MM-DD``.
     horizon_years:

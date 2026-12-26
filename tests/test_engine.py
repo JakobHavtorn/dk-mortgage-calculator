@@ -78,7 +78,7 @@ class TestHovedstol:
             Decimal(2500000),
             Decimal("91.36"),
             Decimal(0),
-            issue_costs_nominal=Decimal(46844),
+            udstedelsesomkostninger_kr=Decimal(46844),
             kontantlaan=True,
         )
         assert h == Decimal(2547000)  # round_up_1000(2.500.000 + 46.844)
@@ -162,13 +162,13 @@ class TestCalculatePreset:
             assert shocks == [Decimal("-0.02"), Decimal(0), Decimal("0.02")]
 
     def test_horizon_rate_shock_affects_ydelse(self, result):
-        """For DESTR (Alt 1), +2% shock should raise monthly_ydelse_slut vs start."""
+        """For DESTR (Alt 1), +2% shock should raise monthly_ydelse_end vs start."""
         alt1_ha = result.horizon_analyses[0]
         for row in alt1_ha.scenarios:
             if row.rate_shock == Decimal("0.02"):
-                assert row.monthly_ydelse_slut > row.monthly_ydelse_start
+                assert row.monthly_ydelse_end > row.monthly_ydelse_start
             if row.rate_shock == Decimal("-0.02"):
-                assert row.monthly_ydelse_slut < row.monthly_ydelse_start
+                assert row.monthly_ydelse_end < row.monthly_ydelse_start
 
     def test_periodeomkostning_flexlaan_positive(self, result):
         """DESTR & F1 periodeomkostninger should be positive (no price-gain from rate shock)."""
@@ -208,7 +208,7 @@ class TestCalculatePreset:
                     )
 
     def test_indfrielse_near_restgaeld(self, result):
-        """Indfrielse ≈ restgæld when redemption_price is 100 (flexlån)."""
+        """Indfrielse ≈ restgæld when indfrielseskurs is 100 (flexlån)."""
         alt1_ha = result.horizon_analyses[0]
         for row in alt1_ha.scenarios:
             # Flexlån redemption at par → indfrielse ≈ restgaeld
@@ -221,7 +221,7 @@ class TestCalculatePreset:
 def _make_single_alt(
     loan_type: LoanType = LoanType.F3,
     rate: Decimal = Decimal("0.035"),
-    price: Decimal = Decimal(100),
+    kurs: Decimal = Decimal(100),
     maturity: int = 30,
     issue_pct: Decimal = Decimal("0.0177"),
     bidrag: Decimal = Decimal("0.006"),
@@ -242,9 +242,9 @@ def _make_single_alt(
                         component=LoanComponent.REALKREDIT,
                         loan_type=loan_type,
                         rate=rate,
-                        price=price,
+                        kurs=kurs,
                         maturity_years=maturity,
-                        issue_costs_pct=issue_pct,
+                        udstedelsesomkostninger_pct=issue_pct,
                         bidragssats=bidrag,
                         interest_only_years=interest_only_years,
                         fixed_monthly_ydelse=fixed_monthly_ydelse,
@@ -394,7 +394,7 @@ class TestTLån:
 
     def test_ydelse_unchanged_by_shock(self):
         """For T-lån, the before-tax ydelse is fixed and doesn't change with rate shock.
-        The after-tax monthly_ydelse_slut differs from monthly_ydelse_start only because the interest
+        The after-tax monthly_ydelse_end differs from monthly_ydelse_start only because the interest
         deduction changes with the rate — but the gross payment stays constant."""
         inp = _make_single_alt(
             loan_type=LoanType.T,
@@ -412,8 +412,8 @@ class TestTLån:
             assert row.monthly_ydelse_start < ydelse_bs, (
                 f"monthly_ydelse_start {row.monthly_ydelse_start} should be < {ydelse_bs} (after tax)"
             )
-            assert row.monthly_ydelse_slut < ydelse_bs, (
-                f"monthly_ydelse_slut {row.monthly_ydelse_slut} should be < {ydelse_bs} (after tax)"
+            assert row.monthly_ydelse_end < ydelse_bs, (
+                f"monthly_ydelse_end {row.monthly_ydelse_end} should be < {ydelse_bs} (after tax)"
             )
 
     def test_solve_for_n(self):
@@ -445,7 +445,7 @@ def _make_ref_alt(
     reference_rate: Decimal = Decimal("0.0320"),
     margin: Decimal = Decimal("0.0025"),
     rate: Decimal | None = None,
-    price: Decimal = Decimal(100),
+    kurs: Decimal = Decimal(100),
     maturity: int = 30,
     issue_pct: Decimal = Decimal("0.0177"),
     bidrag: Decimal = Decimal("0.006"),
@@ -468,9 +468,9 @@ def _make_ref_alt(
                         component=LoanComponent.REALKREDIT,
                         loan_type=loan_type,
                         rate=rate,
-                        price=price,
+                        kurs=kurs,
                         maturity_years=maturity,
-                        issue_costs_pct=issue_pct,
+                        udstedelsesomkostninger_pct=issue_pct,
                         bidragssats=bidrag,
                         reference_rate=reference_rate,
                         margin=margin,
@@ -494,9 +494,9 @@ class TestCitaCiborDestr:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
             rate=Decimal("0.0345"),
-            price=Decimal(100),
+            kurs=Decimal(100),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.0177"),
+            udstedelsesomkostninger_pct=Decimal("0.0177"),
             bidragssats=Decimal("0.006"),
             reference_rate=Decimal("0.0320"),
             margin=Decimal("0.0025"),
@@ -518,9 +518,9 @@ class TestCitaCiborDestr:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
             rate=Decimal("0.0345"),
-            price=Decimal(100),
+            kurs=Decimal(100),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.0177"),
+            udstedelsesomkostninger_pct=Decimal("0.0177"),
             bidragssats=Decimal("0.006"),
             reference_rate=Decimal("0.0320"),
             margin=Decimal("0.0025"),
@@ -539,21 +539,21 @@ class TestCitaCiborDestr:
         result = calculate(inp)
         ha = result.horizon_analyses[0]
         by_shock = {row.rate_shock: row for row in ha.scenarios}
-        # At +2% shock, monthly_ydelse_slut should be higher than at 0%
+        # At +2% shock, monthly_ydelse_end should be higher than at 0%
         assert (
-            by_shock[Decimal("0.02")].monthly_ydelse_slut
-            > by_shock[Decimal(0)].monthly_ydelse_slut
+            by_shock[Decimal("0.02")].monthly_ydelse_end
+            > by_shock[Decimal(0)].monthly_ydelse_end
         ), (
-            f"+2% monthly_ydelse_slut {by_shock[Decimal('0.02')].monthly_ydelse_slut} should be > "
-            f"0% {by_shock[Decimal(0)].monthly_ydelse_slut}"
+            f"+2% monthly_ydelse_end {by_shock[Decimal('0.02')].monthly_ydelse_end} should be > "
+            f"0% {by_shock[Decimal(0)].monthly_ydelse_end}"
         )
-        # At -2% shock, monthly_ydelse_slut should be lower than at 0%
+        # At -2% shock, monthly_ydelse_end should be lower than at 0%
         assert (
-            by_shock[Decimal("-0.02")].monthly_ydelse_slut
-            < by_shock[Decimal(0)].monthly_ydelse_slut
+            by_shock[Decimal("-0.02")].monthly_ydelse_end
+            < by_shock[Decimal(0)].monthly_ydelse_end
         ), (
-            f"-2% monthly_ydelse_slut {by_shock[Decimal('-0.02')].monthly_ydelse_slut} should be < "
-            f"0% {by_shock[Decimal(0)].monthly_ydelse_slut}"
+            f"-2% monthly_ydelse_end {by_shock[Decimal('-0.02')].monthly_ydelse_end} should be < "
+            f"0% {by_shock[Decimal(0)].monthly_ydelse_end}"
         )
 
     def test_destr_daily_compounding(self):
@@ -583,9 +583,9 @@ class TestCitaCiborDestr:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
             rate=ref + margin,
-            price=Decimal(100),
+            kurs=Decimal(100),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.0177"),
+            udstedelsesomkostninger_pct=Decimal("0.0177"),
             bidragssats=bidrag,
             reference_rate=ref,
             margin=margin,
@@ -594,9 +594,9 @@ class TestCitaCiborDestr:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.DESTR,
             rate=ref + margin,
-            price=Decimal(100),
+            kurs=Decimal(100),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.0177"),
+            udstedelsesomkostninger_pct=Decimal("0.0177"),
             bidragssats=bidrag,
             reference_rate=ref,
             margin=margin,
@@ -619,9 +619,9 @@ class TestCitaCiborDestr:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.CIBOR,
             rate=Decimal("0.0345"),
-            price=Decimal(100),
+            kurs=Decimal(100),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.0177"),
+            udstedelsesomkostninger_pct=Decimal("0.0177"),
             bidragssats=Decimal("0.006"),
             reference_rate=Decimal("0.0320"),
             margin=Decimal("0.0025"),
@@ -637,9 +637,9 @@ class TestCitaCiborDestr:
                 component=LoanComponent.REALKREDIT,
                 loan_type=LoanType.CIBOR,
                 rate=Decimal("0.0345"),
-                price=Decimal(100),
+                kurs=Decimal(100),
                 maturity_years=30,
-                issue_costs_pct=Decimal("0.0177"),
+                udstedelsesomkostninger_pct=Decimal("0.0177"),
                 bidragssats=Decimal("0.006"),
                 margin=Decimal("0.0025"),
             )
@@ -651,9 +651,9 @@ class TestCitaCiborDestr:
                 component=LoanComponent.REALKREDIT,
                 loan_type=LoanType.FIXED,
                 rate=Decimal("0.04"),
-                price=Decimal("94.52"),
+                kurs=Decimal("94.52"),
                 maturity_years=30,
-                issue_costs_pct=Decimal("0.0171"),
+                udstedelsesomkostninger_pct=Decimal("0.0171"),
                 bidragssats=Decimal("0.006"),
                 reference_rate=Decimal("0.0320"),
             )
@@ -697,21 +697,21 @@ class TestHovedstolDerivation:
     """Verify _hovedstol_for_provenu()."""
 
     def test_f3_flexlaan_provenu_to_hovedstol(self):
-        """F3: provenu=1.875.578, price=95.63, issue_pct=1.8511% → 2.000.000."""
+        """F3: provenu=1.875.578, kurs=95.63, udstedelsesomkostninger_pct=1.8511% → 2.000.000."""
         h, _, _ = _hovedstol_for_provenu(
             Decimal(1875578), Decimal("95.63"), Decimal("0.018511")
         )
         assert h == Decimal(2000000)
 
     def test_f5_flexlaan_provenu_to_hovedstol(self):
-        """F5: provenu=1.790.378, price=91.43, issue_pct=1.9114% → 2.000.000."""
+        """F5: provenu=1.790.378, kurs=91.43, udstedelsesomkostninger_pct=1.9114% → 2.000.000."""
         h, _, _ = _hovedstol_for_provenu(
             Decimal(1790372), Decimal("91.43"), Decimal("0.019114")
         )
         assert h == Decimal(2000000)
 
     def test_4pct_fixed_provenu_to_hovedstol(self):
-        """4% fixed: provenu=1.965.428, price=93.76, issue_pct=1.7577% → ~2.137.000."""
+        """4% fixed: provenu=1.965.428, kurs=93.76, udstedelsesomkostninger_pct=1.7577% → ~2.137.000."""
         h, _, _ = _hovedstol_for_provenu(
             Decimal(1965428), Decimal("93.76"), Decimal("0.017577")
         )
@@ -726,7 +726,7 @@ class TestHovedstolDerivation:
         assert h == Decimal(2500000)
 
     def test_discount_price_with_costs(self):
-        """Discount price with issue costs: provenu=2.500.000, price=95, issue_pct=1.5%."""
+        """Discount price with issue costs: provenu=2.500.000, kurs=95, udstedelsesomkostninger_pct=1.5%."""
         h, _, _ = _hovedstol_for_provenu(
             Decimal(2500000), Decimal(95), Decimal("0.015")
         )
@@ -746,7 +746,7 @@ class TestHovedstolDerivation:
             Decimal(2500133),
             Decimal("91.30"),
             Decimal(0),
-            issue_costs_nominal=Decimal(46867),
+            udstedelsesomkostninger_kr=Decimal(46867),
             kontantlaan=True,
         )
         assert h == Decimal(2547000)
@@ -758,7 +758,7 @@ class TestHovedstolDerivation:
             Decimal(2500643),
             Decimal("98.26"),
             Decimal(0),
-            issue_costs_nominal=Decimal(44357),
+            udstedelsesomkostninger_kr=Decimal(44357),
             kontantlaan=True,
         )
         assert h == Decimal(2545000)
@@ -843,17 +843,17 @@ class TestAapFixedRate:
     def test_aap_effective_annual_matches_reference(self):
         """4% fixed obligation: effective annual ÅOP ≈ 5.57%.
 
-        type=FIXED, rate=0.04, price=93.76, maturity=30,
-        issue_pct=0.017577, bidrag=0.0070
+        type=FIXED, rate=0.04, kurs=93.76, maturity=30,
+        udstedelsesomkostninger_pct=0.017577, bidrag=0.0070
         provenu=1.965.428 → hovedstol≈2.137.000
         """
         spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
-            price=Decimal("93.76"),
+            kurs=Decimal("93.76"),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.017577"),
+            udstedelsesomkostninger_pct=Decimal("0.017577"),
             bidragssats=Decimal("0.0070"),
         )
         tax_rate = Decimal("0.336")
@@ -881,9 +881,9 @@ class TestAapFixedRate:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
-            price=Decimal("93.76"),
+            kurs=Decimal("93.76"),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.017577"),
+            udstedelsesomkostninger_pct=Decimal("0.017577"),
             bidragssats=Decimal("0.0070"),
         )
         tax_rate = Decimal("0.336")
@@ -896,14 +896,14 @@ class TestAapFixedRate:
         )
 
     def test_aap_par_loan_equals_eff_rate(self):
-        """ÅOP for par loan (price=100, no issue costs) = effective rate."""
+        """ÅOP for par loan (kurs=100, no issue costs) = effective rate."""
         spec = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
-            price=Decimal(100),
+            kurs=Decimal(100),
             maturity_years=30,
-            issue_costs_pct=Decimal(0),
+            udstedelsesomkostninger_pct=Decimal(0),
             bidragssats=Decimal("0.0070"),
         )
         tax_rate = Decimal("0.336")
@@ -926,9 +926,9 @@ class TestAapFixedRate:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
-            price=Decimal("93.76"),
+            kurs=Decimal("93.76"),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.01"),  # 1% — low
+            udstedelsesomkostninger_pct=Decimal("0.01"),  # 1% — low
             bidragssats=Decimal("0.0070"),
         )
         result_low = _compute_component(spec_low, provenu, tax_rate)
@@ -938,9 +938,9 @@ class TestAapFixedRate:
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
-            price=Decimal("93.76"),
+            kurs=Decimal("93.76"),
             maturity_years=30,
-            issue_costs_pct=Decimal("0.03"),  # 3% — high
+            udstedelsesomkostninger_pct=Decimal("0.03"),  # 3% — high
             bidragssats=Decimal("0.0070"),
         )
         result_high = _compute_component(spec_high, provenu, tax_rate)
@@ -1033,17 +1033,17 @@ class TestHorizonStructuralProperties:
     # ── Flexlån alternatives (indices 0 and 1): variable-rate properties ─
 
     def test_flexlaan_ydelse_slut_ordering(self, result):
-        """For flexlån, monthly_ydelse_slut must order: -2% < 0% < +2%."""
+        """For flexlån, monthly_ydelse_end must order: -2% < 0% < +2%."""
         for i in (0, 1):
             ha = result.horizon_analyses[i]
             by_shock = {s.rate_shock: s for s in ha.scenarios}
             assert (
-                by_shock[Decimal("-0.02")].monthly_ydelse_slut
-                < by_shock[Decimal(0)].monthly_ydelse_slut
+                by_shock[Decimal("-0.02")].monthly_ydelse_end
+                < by_shock[Decimal(0)].monthly_ydelse_end
             )
             assert (
-                by_shock[Decimal(0)].monthly_ydelse_slut
-                < by_shock[Decimal("0.02")].monthly_ydelse_slut
+                by_shock[Decimal(0)].monthly_ydelse_end
+                < by_shock[Decimal("0.02")].monthly_ydelse_end
             )
 
     def test_flexlaan_restgaeld_ordering(self, result):
@@ -1084,11 +1084,11 @@ class TestHorizonStructuralProperties:
     # ── Fixed-rate alternative (index 2): rate-invariant properties ──
 
     def test_fixed_ydelse_slut_same_across_shocks(self, result):
-        """Fixed-rate monthly_ydelse_slut must be identical across all shocks."""
+        """Fixed-rate monthly_ydelse_end must be identical across all shocks."""
         ha = result.horizon_analyses[2]
-        slut = [s.monthly_ydelse_slut for s in ha.scenarios]
+        slut = [s.monthly_ydelse_end for s in ha.scenarios]
         assert slut[0] == slut[1] == slut[2], (
-            f"Fixed-rate monthly_ydelse_slut differs across shocks: {slut}"
+            f"Fixed-rate monthly_ydelse_end differs across shocks: {slut}"
         )
 
     def test_fixed_rente_total_same_across_shocks(self, result):
@@ -1116,13 +1116,19 @@ class TestHorizonStructuralProperties:
             f"Fixed-rate restgæld differs across shocks: {restgaeld}"
         )
 
-    def test_fixed_gns_kurs_ordering(self, result):
-        """Fixed-rate gns_kurs must order: -2% > 0% > +2% (bond price falls
+    def test_fixed_indfrielseskurs_ordering(self, result):
+        """Fixed-rate indfrielseskurs must order: -2% > 0% > +2% (bond price falls
         when rates rise)."""
         ha = result.horizon_analyses[2]
         by_shock = {s.rate_shock: s for s in ha.scenarios}
-        assert by_shock[Decimal("-0.02")].gns_kurs > by_shock[Decimal(0)].gns_kurs
-        assert by_shock[Decimal(0)].gns_kurs > by_shock[Decimal("0.02")].gns_kurs
+        assert (
+            by_shock[Decimal("-0.02")].indfrielseskurs
+            > by_shock[Decimal(0)].indfrielseskurs
+        )
+        assert (
+            by_shock[Decimal(0)].indfrielseskurs
+            > by_shock[Decimal("0.02")].indfrielseskurs
+        )
 
     def test_fixed_indfrielse_ordering(self, result):
         """Fixed-rate indfrielse must order: -2% > 0% > +2% (bond price rises
@@ -1295,9 +1301,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0308"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(44357),
+                            udstedelsesomkostninger_kr=Decimal(44357),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -1360,9 +1366,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.04"),
-                            price=Decimal("93.84"),
+                            kurs=Decimal("93.84"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(45867),
+                            udstedelsesomkostninger_kr=Decimal(45867),
                             bidragssats=Decimal("0.0070"),
                             provenu_share=Decimal(1),
                         ),
@@ -1426,9 +1432,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F5,
                             rate=Decimal("0.0348"),
-                            price=Decimal("91.30"),
+                            kurs=Decimal("91.30"),
                             maturity_years=Decimal("30.5"),
-                            issue_costs_nominal=Decimal(46867),
+                            udstedelsesomkostninger_kr=Decimal(46867),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -1493,9 +1499,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0308"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(104230),
+                            udstedelsesomkostninger_kr=Decimal(104230),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -1559,9 +1565,9 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.FIXED,
                             coupon_rate=Decimal("0.01"),
                             rate=Decimal("0.0443"),  # market yield
-                            price=Decimal("64.03"),
+                            kurs=Decimal("64.03"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(150182),
+                            udstedelsesomkostninger_kr=Decimal(150182),
                             bidragssats=Decimal("0.0070"),
                             provenu_share=Decimal(1),
                         ),
@@ -1611,9 +1617,9 @@ REFERENCE_CASES: list[dict] = [
                             rate=Decimal("0.0269"),
                             reference_rate=Decimal("0.0269"),
                             margin=Decimal("0"),
-                            price=Decimal("100.13"),
+                            kurs=Decimal("100.13"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(102544),
+                            udstedelsesomkostninger_kr=Decimal(102544),
                             bidragssats=Decimal("0.0085"),
                             provenu_share=Decimal(1),
                         ),
@@ -1664,9 +1670,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0373"),
-                            price=Decimal("99.03"),
+                            kurs=Decimal("99.03"),
                             maturity_years=Decimal("20.5"),
-                            issue_costs_nominal=Decimal(12167),
+                            udstedelsesomkostninger_kr=Decimal(12167),
                             bidragssats=Decimal("0.0038"),
                             provenu_share=Decimal(1),
                         ),
@@ -1729,9 +1735,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0373"),
-                            price=Decimal("99.03"),
+                            kurs=Decimal("99.03"),
                             maturity_years=Decimal("25.5"),
-                            issue_costs_nominal=Decimal(12167),
+                            udstedelsesomkostninger_kr=Decimal(12167),
                             bidragssats=Decimal("0.0038"),
                             provenu_share=Decimal(1),
                         ),
@@ -1794,9 +1800,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0373"),
-                            price=Decimal("99.03"),
+                            kurs=Decimal("99.03"),
                             maturity_years=Decimal("30.5"),
-                            issue_costs_nominal=Decimal(12167),
+                            udstedelsesomkostninger_kr=Decimal(12167),
                             bidragssats=Decimal("0.0038"),
                             provenu_share=Decimal(1),
                         ),
@@ -1859,9 +1865,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("99.52"),
+                            kurs=Decimal("99.52"),
                             maturity_years=20,
-                            issue_costs_nominal=Decimal(12166),
+                            udstedelsesomkostninger_kr=Decimal(12166),
                             bidragssats=Decimal("0.0033"),
                             provenu_share=Decimal(1),
                         ),
@@ -1908,9 +1914,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("98.52"),
+                            kurs=Decimal("98.52"),
                             maturity_years=21,
-                            issue_costs_nominal=Decimal(12167),
+                            udstedelsesomkostninger_kr=Decimal(12167),
                             bidragssats=Decimal("0.0033"),
                             provenu_share=Decimal(1),
                         ),
@@ -1957,9 +1963,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("98.52"),
+                            kurs=Decimal("98.52"),
                             maturity_years=22,
-                            issue_costs_nominal=Decimal(12167),
+                            udstedelsesomkostninger_kr=Decimal(12167),
                             bidragssats=Decimal("0.0033"),
                             provenu_share=Decimal(1),
                         ),
@@ -2006,9 +2012,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("98.52"),
+                            kurs=Decimal("98.52"),
                             maturity_years=23,
-                            issue_costs_nominal=Decimal(12167),
+                            udstedelsesomkostninger_kr=Decimal(12167),
                             bidragssats=Decimal("0.0033"),
                             provenu_share=Decimal(1),
                         ),
@@ -2055,9 +2061,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("98.83"),
+                            kurs=Decimal("98.83"),
                             maturity_years=25,
-                            issue_costs_nominal=Decimal(12166),
+                            udstedelsesomkostninger_kr=Decimal(12166),
                             bidragssats=Decimal("0.0033"),
                             provenu_share=Decimal(1),
                         ),
@@ -2104,9 +2110,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("98.83"),
+                            kurs=Decimal("98.83"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(12166),
+                            udstedelsesomkostninger_kr=Decimal(12166),
                             bidragssats=Decimal("0.0033"),
                             provenu_share=Decimal(1),
                         ),
@@ -2156,9 +2162,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
                             rate=Decimal("0.0372"),
-                            price=Decimal("99.05"),
+                            kurs=Decimal("99.05"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(81053),
+                            udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("25861.80"),
                             provenu_share=Decimal(1),
@@ -2222,9 +2228,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
                             rate=Decimal("0.0372"),
-                            price=Decimal("99.05"),
+                            kurs=Decimal("99.05"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(81053),
+                            udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("24472.80"),
                             provenu_share=Decimal(1),
@@ -2262,9 +2268,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
                             rate=Decimal("0.0372"),
-                            price=Decimal("99.05"),
+                            kurs=Decimal("99.05"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(81053),
+                            udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("23944.80"),
                             provenu_share=Decimal(1),
@@ -2302,9 +2308,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
                             rate=Decimal("0.0371"),
-                            price=Decimal("99.05"),
+                            kurs=Decimal("99.05"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(81053),
+                            udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("23272.80"),
                             provenu_share=Decimal(1),
@@ -2342,9 +2348,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
                             rate=Decimal("0.0371"),
-                            price=Decimal("99.05"),
+                            kurs=Decimal("99.05"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(81053),
+                            udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("22807.80"),
                             provenu_share=Decimal(1),
@@ -2382,9 +2388,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
                             rate=Decimal("0.0371"),
-                            price=Decimal("99.05"),
+                            kurs=Decimal("99.05"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(81053),
+                            udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("20400.80"),
                             provenu_share=Decimal(1),
@@ -2425,9 +2431,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("99.82"),
+                            kurs=Decimal("99.82"),
                             maturity_years=15,
-                            issue_costs_nominal=Decimal(58555),
+                            udstedelsesomkostninger_kr=Decimal(58555),
                             bidragssats=Decimal("0.0095"),
                             interest_only_years=10,
                             provenu_share=Decimal(1),
@@ -2484,9 +2490,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("99.82"),
+                            kurs=Decimal("99.82"),
                             maturity_years=20,
-                            issue_costs_nominal=Decimal(58555),
+                            udstedelsesomkostninger_kr=Decimal(58555),
                             bidragssats=Decimal("0.0095"),
                             interest_only_years=10,
                             provenu_share=Decimal(1),
@@ -2543,9 +2549,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("99.82"),
+                            kurs=Decimal("99.82"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(183931),
+                            udstedelsesomkostninger_kr=Decimal(183931),
                             bidragssats=Decimal("0.0095"),
                             interest_only_years=10,
                             provenu_share=Decimal(1),
@@ -2602,9 +2608,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.05"),
-                            price=Decimal("100.39"),
+                            kurs=Decimal("100.39"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(43626),
+                            udstedelsesomkostninger_kr=Decimal(43626),
                             bidragssats=Decimal("0.007"),
                             provenu_share=Decimal(1),
                         ),
@@ -2669,9 +2675,9 @@ REFERENCE_CASES: list[dict] = [
                             rate=Decimal("0.0269"),
                             reference_rate=Decimal("0.0269"),
                             margin=Decimal("0"),
-                            price=Decimal("100.13"),
+                            kurs=Decimal("100.13"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(43700),
+                            udstedelsesomkostninger_kr=Decimal(43700),
                             bidragssats=Decimal("0.0035"),
                             provenu_share=Decimal(1),
                         ),
@@ -2736,9 +2742,9 @@ REFERENCE_CASES: list[dict] = [
                             rate=Decimal("0.0269"),
                             reference_rate=Decimal("0.0269"),
                             margin=Decimal("0"),
-                            price=Decimal("100.13"),
+                            kurs=Decimal("100.13"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(183443),
+                            udstedelsesomkostninger_kr=Decimal(183443),
                             bidragssats=Decimal("0.01"),
                             interest_only_years=10,
                             provenu_share=Decimal(1),
@@ -2795,9 +2801,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0306"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(186550),
+                            udstedelsesomkostninger_kr=Decimal(186550),
                             bidragssats=Decimal("0.006"),
                             interest_only_years=10,
                             provenu_share=Decimal(1),
@@ -2854,9 +2860,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0308"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(44357),
+                            udstedelsesomkostninger_kr=Decimal(44357),
                             bidragssats=Decimal("0.0038"),
                             provenu_share=Decimal(1),
                         ),
@@ -2919,9 +2925,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0308"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(44357),
+                            udstedelsesomkostninger_kr=Decimal(44357),
                             bidragssats=Decimal("0.006"),
                             provenu_share=Decimal(1),
                         ),
@@ -2984,9 +2990,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F3,
                             rate=Decimal("0.0331"),
-                            price=Decimal("94.06"),
+                            kurs=Decimal("94.06"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(45825),
+                            udstedelsesomkostninger_kr=Decimal(45825),
                             bidragssats=Decimal("0.0045"),
                             provenu_share=Decimal(1),
                         ),
@@ -3049,9 +3055,9 @@ REFERENCE_CASES: list[dict] = [
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F3,
                             rate=Decimal("0.0329"),
-                            price=Decimal("93.95"),
+                            kurs=Decimal("93.95"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(45865),
+                            udstedelsesomkostninger_kr=Decimal(45865),
                             bidragssats=Decimal("0.0065"),
                             interest_only_years=10,
                             provenu_share=Decimal(1),
@@ -3236,20 +3242,20 @@ class TestReferenceComparison:
             f"{tol * 100}% of {expected}"
         )
 
-    # ── Horizon gns_kurs (fixed-rate only, all shocks) ─────────────
+    # ── Horizon indfrielseskurs (fixed-rate only, all shocks) ─────────────
 
     @pytest.mark.parametrize("ref_case", _ref_case_params())
-    def test_horizon_gns_kurs(self, ref_case):
-        gns_refs = ref_case["expected"].get("horizon_gns_kurs", {})
+    def test_horizon_indfrielseskurs(self, ref_case):
+        gns_refs = ref_case["expected"].get("horizon_indfrielseskurs", {})
         if not gns_refs:
-            pytest.skip("no horizon gns_kurs reference for this case")
+            pytest.skip("no horizon indfrielseskurs reference for this case")
         result = calculate(ref_case["input"])
-        tol = ref_case["tol"]["horizon_gns_kurs"]
+        tol = ref_case["tol"]["horizon_indfrielseskurs"]
         for shock, expected in gns_refs.items():
             row = _horizon_row(result, 0, shock)
-            actual = row.gns_kurs
+            actual = row.indfrielseskurs
             assert abs(actual - expected) < tol, (
-                f"{ref_case['id']} shock={shock}: gns_kurs {actual} "
+                f"{ref_case['id']} shock={shock}: indfrielseskurs {actual} "
                 f"should be within {tol:.0f}pp of {expected}"
             )
 
@@ -3270,20 +3276,20 @@ class TestReferenceComparison:
             f"{tol * 100}% of {expected}"
         )
 
-    # ── Horizon 0% shock: monthly_ydelse_slut ───────────────────────────
+    # ── Horizon 0% shock: monthly_ydelse_end ───────────────────────────
 
     @pytest.mark.parametrize("ref_case", _ref_case_params())
     def test_horizon_ydelse_slut(self, ref_case):
         exp = ref_case["expected"].get("horizon_0pct", {})
         if "ydelse_slut" not in exp:
-            pytest.skip("no horizon monthly_ydelse_slut reference for this case")
+            pytest.skip("no horizon monthly_ydelse_end reference for this case")
         result = calculate(ref_case["input"])
         row = _horizon_row(result, 0, Decimal(0))
-        actual = row.monthly_ydelse_slut
+        actual = row.monthly_ydelse_end
         expected = exp["ydelse_slut"]
         tol = ref_case["tol"]["horizon_ydelse_slut"]
         assert abs(actual - expected) / expected < tol, (
-            f"{ref_case['id']}: horizon monthly_ydelse_slut {actual} should be within "
+            f"{ref_case['id']}: horizon monthly_ydelse_end {actual} should be within "
             f"{tol * 100}% of {expected}"
         )
 
@@ -3382,9 +3388,9 @@ class TestReferenceOrdering:
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0308"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(44357),
+                            udstedelsesomkostninger_kr=Decimal(44357),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -3397,9 +3403,9 @@ class TestReferenceOrdering:
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F5,
                             rate=Decimal("0.0348"),
-                            price=Decimal("91.30"),
+                            kurs=Decimal("91.30"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(46867),
+                            udstedelsesomkostninger_kr=Decimal(46867),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -3412,9 +3418,9 @@ class TestReferenceOrdering:
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.04"),
-                            price=Decimal("93.84"),
+                            kurs=Decimal("93.84"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(45867),
+                            udstedelsesomkostninger_kr=Decimal(45867),
                             bidragssats=Decimal("0.0070"),
                             provenu_share=Decimal(1),
                         ),
@@ -3445,9 +3451,9 @@ class TestReferenceOrdering:
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
                             rate=Decimal("0.0308"),
-                            price=Decimal("98.26"),
+                            kurs=Decimal("98.26"),
                             maturity_years=31,
-                            issue_costs_nominal=Decimal(44357),
+                            udstedelsesomkostninger_kr=Decimal(44357),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -3460,9 +3466,9 @@ class TestReferenceOrdering:
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F5,
                             rate=Decimal("0.0348"),
-                            price=Decimal("91.30"),
+                            kurs=Decimal("91.30"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(46867),
+                            udstedelsesomkostninger_kr=Decimal(46867),
                             bidragssats=Decimal("0.0095"),
                             provenu_share=Decimal(1),
                         ),
@@ -3475,9 +3481,9 @@ class TestReferenceOrdering:
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.FIXED,
                             rate=Decimal("0.04"),
-                            price=Decimal("93.84"),
+                            kurs=Decimal("93.84"),
                             maturity_years=30,
-                            issue_costs_nominal=Decimal(45867),
+                            udstedelsesomkostninger_kr=Decimal(45867),
                             bidragssats=Decimal("0.0070"),
                             provenu_share=Decimal(1),
                         ),
@@ -3555,7 +3561,7 @@ class TestTaxDeduction:
         after_tax_cost = 222500 - tax_value
         row = _horizon_row(result, 0, Decimal(0))
         assert row.monthly_ydelse_start == alt.monthly_ydelse_after_tax
-        assert round(row.monthly_ydelse_slut * 12, 6) == after_tax_cost
+        assert round(row.monthly_ydelse_end * 12, 6) == after_tax_cost
         assert round(row.rente_total, 6) == 5 * after_tax_cost
 
         year = amortization_schedule(inp, 0).years[0]
@@ -3573,7 +3579,7 @@ class TestTaxDeduction:
         shocked = _horizon_row(result, 0, Decimal("0.02"))
         assert round(unchanged.rente_total, 6) == 5 * (89000 - 29904)
         assert round(shocked.rente_total, 6) == 5 * (129000 - 33600 - 7424)
-        assert round(shocked.monthly_ydelse_slut * 12, 6) == 129000 - 33600 - 7424
+        assert round(shocked.monthly_ydelse_end * 12, 6) == 129000 - 33600 - 7424
 
     def test_limit_applies_to_each_year(self):
         """An amortizing loan that drops below the limit gets tax_rate from then on."""
@@ -3710,7 +3716,7 @@ class TestMonthlyYdelse:
         inp = self._input(self._loan(ppy, interest_only_years=10))
         row = _horizon_row(calculate(inp), 0, Decimal(0))
         assert (
-            round(row.monthly_ydelse_slut, 6) == Decimal(55200) * Decimal("0.664") / 12
+            round(row.monthly_ydelse_end, 6) == Decimal(55200) * Decimal("0.664") / 12
         )
 
     def test_quarterly_and_monthly_loan_add_up(self):
@@ -3760,7 +3766,10 @@ class TestMonthlyYdelse:
         assert loan.payments_per_year == ppy
         assert round(loan.terminsydelse, 6) == round(annuity + Decimal(7200) / ppy, 6)
 
-    def test_old_fixed_ydelse_name_is_rejected(self):
-        """The old field was per payment, so it must not pass silently."""
-        with pytest.raises(ValueError, match="requires fixed_monthly_ydelse"):
-            self._loan(4, loan_type=LoanType.T, fixed_ydelse=Decimal(24000))
+    @pytest.mark.parametrize(
+        "old_name", ["fixed_ydelse", "price", "issue_costs_pct", "redemption_price"]
+    )
+    def test_unknown_loan_field_is_rejected(self, old_name):
+        """A misspelled or old name must not fall back to a default."""
+        with pytest.raises(ValueError, match="Extra inputs are not permitted"):
+            self._loan(4, **{old_name: Decimal(1)})

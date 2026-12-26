@@ -73,9 +73,9 @@ custom = CalculatorInput(
                     component=LoanComponent.REALKREDIT,
                     loan_type=LoanType.F3,
                     rate=Decimal("0.035"),
-                    price=Decimal("100"),
+                    kurs=Decimal("100"),
                     maturity_years=30,
-                    issue_costs_pct=Decimal("0.0177"),
+                    udstedelsesomkostninger_pct=Decimal("0.0177"),
                     bidragssats=Decimal("0.006"),
                     provenu_share=Decimal("0.80"),
                 ),
@@ -83,7 +83,7 @@ custom = CalculatorInput(
                     component=LoanComponent.BANK,
                     loan_type=LoanType.F1,
                     rate=Decimal("0.045"),
-                    price=Decimal("100"),
+                    kurs=Decimal("100"),
                     maturity_years=30,
                     provenu_share=Decimal("0.20"),
                 ),
@@ -155,7 +155,7 @@ uv run pytest tests/ -v
 
 - **Provenu**: The net cash the borrower wants to receive after all costs.
 - **Hovedstol**: The gross loan principal. For discount obligations, this is higher than the provenu because the bond trades below par.
-- **Kursværdi**: Hovedstol × price/100 — the market value of the loan.
+- **Kursværdi**: Hovedstol × kurs/100 — the market value of the loan.
 - **Udstedelsesomkostninger**: Issue costs as a fraction of hovedstol.
 - **Bidragssats**: Annual administration fee added to the coupon rate for payment calculation.
 - **ÅOP**: Årlige omkostninger i procent — the effective annual cost rate including all fees.

@@ -441,7 +441,7 @@ function renderPage(result, sched) {
   html += row('Hovedstol', fmtDKK(alt.total_hovedstol) + ' kr.');
   html += row('Gns. kurs', Number(alt.gns_kurs).toFixed(2).replace('.', ','));
   html += row('Kursværdi', fmtDKK(alt.total_kursvaerdi) + ' kr.');
-  html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostning) + ' kr.');
+  html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostninger) + ' kr.');
   html += row('Kontant', fmtDKK(alt.total_kontant) + ' kr.');
   html += row('Ydelse f.s.', fmtDKK(alt.monthly_ydelse_before_tax) + ' kr./md');
   html += row('Ydelse e.s.', fmtDKK(alt.monthly_ydelse_after_tax) + ' kr./md');
@@ -463,12 +463,12 @@ function renderPage(result, sched) {
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
       html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_slut) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
-      html += '<td class="num">' + Number(sc.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
+      html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
       html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.periodeomkostning) + '</td>';
       html += '</tr>';

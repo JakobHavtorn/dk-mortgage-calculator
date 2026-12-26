@@ -4,11 +4,11 @@ Interface: calculate(CalculatorInput) -> CalculatorResult
   One function. Two types. All Danish realkredit math hidden behind it.
 
 Implementation:
-  - hovedstol derivation from desired provenu (inverts price + costs)
+  - hovedstol derivation from desired provenu (inverts kurs + costs)
   - annuity amortization (level-payment mortgage math)
   - ÅOP via IRR on the net cash-flow stream (Newton's method)
   - 5-year horizon: amortize N months, shock the rate, amortize remainder
-  - bond payoff at horizon (redemption_price × restgæld / 100)
+  - bond payoff at horizon (indfrielseskurs × restgæld / 100)
   - periodeomkostning = ydelse_total + indfrielse − provenu (after tax)
   - tax deduction (rentefradrag) of interest + bidrag, see _TaxRule
 
@@ -56,10 +56,10 @@ def _make_alt(
     label: str,
     realkredit_type: LoanType,
     realkredit_rate: Decimal,
-    realkredit_price: Decimal,
+    realkredit_kurs: Decimal,
     bank_rate: Decimal,
     bank_share: Decimal,
-    issue_pct: Decimal,
+    udstedelsesomkostninger_pct: Decimal,
     realkredit_bidrag: Decimal = Decimal("0.006"),
     bank_bidrag: Decimal = Decimal(0),
     interest_only_years: int = 0,
@@ -75,9 +75,9 @@ def _make_alt(
         component=LoanComponent.REALKREDIT,
         loan_type=realkredit_type,
         rate=realkredit_rate,
-        price=realkredit_price,
+        kurs=realkredit_kurs,
         maturity_years=30,
-        issue_costs_pct=issue_pct,
+        udstedelsesomkostninger_pct=udstedelsesomkostninger_pct,
         bidragssats=realkredit_bidrag,
         provenu_share=_ONE - bank_share,
         par_cap=par_cap,
@@ -99,9 +99,9 @@ def _make_alt(
                 component=LoanComponent.BANK,
                 loan_type=LoanType.F1,  # banklån: 1-årlig variabel
                 rate=bank_rate,
-                price=Decimal(100),
+                kurs=Decimal(100),
                 maturity_years=30,
-                issue_costs_pct=Decimal(0),
+                udstedelsesomkostninger_pct=Decimal(0),
                 provenu_share=bank_share,
                 payments_per_year=12,  # bank loans pay monthly
             ),
@@ -113,8 +113,8 @@ def _make_realkredit_only_alt(
     label: str,
     realkredit_type: LoanType,
     realkredit_rate: Decimal,
-    realkredit_price: Decimal,
-    issue_pct: Decimal,
+    realkredit_kurs: Decimal,
+    udstedelsesomkostninger_pct: Decimal,
     realkredit_bidrag: Decimal = Decimal("0.006"),
     interest_only_years: int = 0,
     fixed_monthly_ydelse: Decimal | None = None,
@@ -128,9 +128,9 @@ def _make_realkredit_only_alt(
         component=LoanComponent.REALKREDIT,
         loan_type=realkredit_type,
         rate=realkredit_rate,
-        price=realkredit_price,
+        kurs=realkredit_kurs,
         maturity_years=30,
-        issue_costs_pct=issue_pct,
+        udstedelsesomkostninger_pct=udstedelsesomkostninger_pct,
         bidragssats=realkredit_bidrag,
         provenu_share=_ONE,
     )
@@ -161,8 +161,8 @@ PRESETS: dict[str, CalculatorInput] = {
                 label="30 år DESTR",
                 realkredit_type=LoanType.DESTR,
                 realkredit_rate=Decimal("0.0340"),  # total = reference + margin
-                realkredit_price=Decimal(100),
-                issue_pct=Decimal("0.0177"),
+                realkredit_kurs=Decimal(100),
+                udstedelsesomkostninger_pct=Decimal("0.0177"),
                 reference_rate=Decimal("0.0315"),
                 margin=Decimal("0.0025"),
             ),
@@ -171,16 +171,16 @@ PRESETS: dict[str, CalculatorInput] = {
                 label="30 år F1",
                 realkredit_type=LoanType.F1,
                 realkredit_rate=Decimal("0.036"),
-                realkredit_price=Decimal(100),  # par for flexlån
-                issue_pct=Decimal("0.0177"),
+                realkredit_kurs=Decimal(100),  # par for flexlån
+                udstedelsesomkostninger_pct=Decimal("0.0177"),
             ),
             # Alt 3: 30-yr 4% obligation
             _make_realkredit_only_alt(
                 label="30 år 4% obligation",
                 realkredit_type=LoanType.FIXED,
                 realkredit_rate=Decimal("0.04"),  # 4% coupon
-                realkredit_price=Decimal("94.52"),  # trading at discount
-                issue_pct=Decimal("0.0171"),
+                realkredit_kurs=Decimal("94.52"),  # trading at discount
+                udstedelsesomkostninger_pct=Decimal("0.0171"),
             ),
         ],
     ),
@@ -427,7 +427,7 @@ def _amortize(
         yield interest, principal, balance
 
 
-# ─── Hovedstol derivation: invert price + costs to hit desired provenu ─
+# ─── Hovedstol derivation: invert kurs + costs to hit desired provenu ─
 
 
 def _is_kontantlaan(spec: LoanSpec) -> bool:
@@ -453,68 +453,71 @@ def _is_kontantlaan(spec: LoanSpec) -> bool:
 
 def _hovedstol_for_provenu(
     desired_provenu: Decimal,
-    price: Decimal,
-    issue_costs_pct: Decimal,
-    issue_costs_nominal: Decimal | None = None,
+    kurs: Decimal,
+    udstedelsesomkostninger_pct: Decimal,
+    udstedelsesomkostninger_kr: Decimal | None = None,
     *,
     kontantlaan: bool = False,
 ) -> tuple[Decimal, Decimal]:
     """Given a desired net cash (provenu), derive (hovedstol, obligationshovedstol).
 
-    For kontantlån (kontantlaan=True): hovedstol is derived at par (price=100).
+    For kontantlån (kontantlaan=True): hovedstol is derived at par (kurs=100).
         hovedstol = round_up_1000(provenu + udst.omk)
         obligationshovedstol = round_up_1000((provenu + udst.omk) / (kurs/100))
 
     For obligationslån (kontantlaan=False): hovedstol = obligationshovedstol.
         hovedstol = obligationshovedstol = round_up_1000((provenu + udst.omk) / (kurs/100))
 
-    Percentage mode (issue_costs_pct set, nominal None):
+    Percentage mode (udstedelsesomkostninger_pct set, _kr None):
         provenu = hovedstol * P/100 − hovedstol * c
                 = hovedstol * (P/100 − c)
         → hovedstol = provenu / (P/100 − c)
 
-    Nominal mode (issue_costs_nominal set):
+    Nominal mode (udstedelsesomkostninger_kr set):
         provenu = hovedstol * P/100 − nominal
         → hovedstol = (provenu + nominal) / (P/100)
 
     Round up to nearest thousand (boligregner rounds to whole thousands).
     """
     if kontantlaan:
-        # Kontantlån: amortize at par (price=100), derive obligationshovedstol separately.
-        if issue_costs_nominal is not None and issue_costs_nominal > _ZERO:
-            raw_hoved = desired_provenu + issue_costs_nominal
+        # Kontantlån: amortize at par (kurs=100), derive obligationshovedstol separately.
+        if (
+            udstedelsesomkostninger_kr is not None
+            and udstedelsesomkostninger_kr > _ZERO
+        ):
+            raw_hoved = desired_provenu + udstedelsesomkostninger_kr
         else:
-            net_factor = _ONE - issue_costs_pct
+            net_factor = _ONE - udstedelsesomkostninger_pct
             if net_factor <= _ZERO:
                 raise ValueError(
-                    f"Issue costs {issue_costs_pct} >= 1.0; "
+                    f"Issue costs {udstedelsesomkostninger_pct} >= 1.0; "
                     "cannot derive kontantlån hovedstol"
                 )
             raw_hoved = desired_provenu / net_factor
         hovedstol = _qceil(raw_hoved / Decimal(1000)) * Decimal(1000)
 
-        # Obligationshovedstol: bond face value at the actual issue price.
-        price_factor = price / _HUNDRED
-        if price_factor > _ZERO:
-            raw_oblig = raw_hoved / price_factor
+        # Obligationshovedstol: bond face value at the actual issue kurs.
+        kurs_factor = kurs / _HUNDRED
+        if kurs_factor > _ZERO:
+            raw_oblig = raw_hoved / kurs_factor
             obligationshovedstol = _qceil(raw_oblig / Decimal(1000)) * Decimal(1000)
         else:
-            obligationshovedstol = hovedstol  # at par when price=0 (shouldn't happen)
+            obligationshovedstol = hovedstol  # at par when kurs=0 (shouldn't happen)
         return hovedstol, obligationshovedstol, raw_hoved
 
     # Obligationslån: hovedstol = obligationshovedstol (bond face value).
-    if issue_costs_nominal is not None and issue_costs_nominal > _ZERO:
-        price_factor = price / _HUNDRED
-        if price_factor <= _ZERO:
+    if udstedelsesomkostninger_kr is not None and udstedelsesomkostninger_kr > _ZERO:
+        kurs_factor = kurs / _HUNDRED
+        if kurs_factor <= _ZERO:
             raise ValueError(
-                f"Price {price} must be positive to derive hovedstol with nominal issue costs"
+                f"Kurs {kurs} must be positive to derive hovedstol with nominal issue costs"
             )
-        raw = (desired_provenu + issue_costs_nominal) / price_factor
+        raw = (desired_provenu + udstedelsesomkostninger_kr) / kurs_factor
     else:
-        net_factor = price / _HUNDRED - issue_costs_pct
+        net_factor = kurs / _HUNDRED - udstedelsesomkostninger_pct
         if net_factor <= _ZERO:
             raise ValueError(
-                f"Price {price} minus issue costs {issue_costs_pct} yields non-positive provenu; "
+                f"Kurs {kurs} minus issue costs {udstedelsesomkostninger_pct} yields non-positive provenu; "
                 "cannot derive hovedstol"
             )
         raw = desired_provenu / net_factor
@@ -612,9 +615,7 @@ def _aap(
         cfs += [-payment] * n_months
     else:
         bidrag_charge = (
-            bidragssats * hovedstol / Decimal(ppy)
-            if bidragssats > _ZERO
-            else _ZERO
+            bidragssats * hovedstol / Decimal(ppy) if bidragssats > _ZERO else _ZERO
         )
         periodic_flows = list(
             _amortize(
@@ -700,9 +701,9 @@ def _compute_component(
     kontantlaan = _is_kontantlaan(spec)
     hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
         component_provenu,
-        spec.price,
-        spec.issue_costs_pct,
-        spec.issue_costs_nominal,
+        spec.kurs,
+        spec.udstedelsesomkostninger_pct,
+        spec.udstedelsesomkostninger_kr,
         kontantlaan=kontantlaan,
     )
     par_capped = False
@@ -710,7 +711,7 @@ def _compute_component(
         # Par cap: hovedstol at par (= provenu), bond issued at 100
         hovedstol = component_provenu
         obligationshovedstol = component_provenu
-        kursvaerdi = hovedstol  # at par, not price-discounted
+        kursvaerdi = hovedstol  # at par, not kurs-discounted
         par_capped = True
     elif kontantlaan:
         # Kontantlån: kursværdi = hovedstol (at par)
@@ -719,11 +720,14 @@ def _compute_component(
         # Obligationslån: kursværdi = unrounded hovedstol × kurs / 100
         # boligregner.dk computes kursværdi from the unrounded hovedstol,
         # not the rounded-to-1000 hovedstol, so kursværdi = provenu + udstedelse exactly.
-        kursvaerdi = raw_hovedstol * spec.price / _HUNDRED
-    if spec.issue_costs_nominal is not None and spec.issue_costs_nominal > _ZERO:
-        udstedelse = spec.issue_costs_nominal
+        kursvaerdi = raw_hovedstol * spec.kurs / _HUNDRED
+    if (
+        spec.udstedelsesomkostninger_kr is not None
+        and spec.udstedelsesomkostninger_kr > _ZERO
+    ):
+        udstedelse = spec.udstedelsesomkostninger_kr
     else:
-        udstedelse = hovedstol * spec.issue_costs_pct
+        udstedelse = hovedstol * spec.udstedelsesomkostninger_pct
     kontant = kursvaerdi - udstedelse
 
     ppy = spec.payments_per_year
@@ -787,9 +791,9 @@ def _compute_component(
             if kontantlaan and obligationshovedstol != hovedstol
             else None
         ),
-        gns_kurs=_HUNDRED if par_capped else spec.price,
+        kurs=_HUNDRED if par_capped else spec.kurs,
         kursvaerdi=kursvaerdi,
-        udstedelsesomkostning=udstedelse,
+        udstedelsesomkostninger=udstedelse,
         kontant=kontant,
         payments_per_year=ppy,
         terminsydelse=terminsydelse,
@@ -904,7 +908,7 @@ def _horizon_scenarios(
         afdrag_total = _ZERO
         restgaeld_total = _ZERO
         indfrielse_total = _ZERO
-        weighted_price = _ZERO
+        weighted_kurs = _ZERO
         total_balance = _ZERO
 
         # First pass: compute balances at horizon for all components
@@ -992,7 +996,7 @@ def _horizon_scenarios(
                 # so discount bonds price below par. At nonzero shocks, use
                 # market rate as base (market yield = rate + shock).
                 base_yield = (
-                    _issue_yield(bond_coupon, spec.price, n, ppy)
+                    _issue_yield(bond_coupon, spec.kurs, n, ppy)
                     if shock == _ZERO
                     else spec.rate
                 )
@@ -1016,13 +1020,13 @@ def _horizon_scenarios(
                     _DEFAULT_PREPAYMENT_PREMIUM,
                 )
                 payoff = balance * shocked_price / _HUNDRED
-                # Weight gns_kurs by balance share for proper average across components.
-                weighted_price += shocked_price * (
+                # Weight indfrielseskurs by balance share for proper average across components.
+                weighted_kurs += shocked_price * (
                     balance / total_balance if total_balance else _ZERO
                 )
             else:
-                payoff = balance * spec.redemption_price / _HUNDRED
-                weighted_price += spec.redemption_price * (
+                payoff = balance * spec.indfrielseskurs / _HUNDRED
+                weighted_kurs += spec.indfrielseskurs * (
                     balance / total_balance if total_balance else _ZERO
                 )
             indfrielse_total += payoff
@@ -1056,12 +1060,14 @@ def _horizon_scenarios(
             ScenarioRow(
                 rate_shock=shock,
                 monthly_ydelse_start=ydelse_start_at,
-                monthly_ydelse_slut=sum(_payments_after_tax(payments_slut, tax), _ZERO),
+                monthly_ydelse_end=sum(_payments_after_tax(payments_slut, tax), _ZERO),
                 rente_total=rente_total,
                 afdrag_total=afdrag_total,
                 ydelse_total=ydelse_total,
                 restgaeld=restgaeld_total,
-                gns_kurs=weighted_price if weighted_price > _ZERO else Decimal(100),
+                indfrielseskurs=weighted_kurs
+                if weighted_kurs > _ZERO
+                else Decimal(100),
                 indfrielse=indfrielse_total,
                 periodeomkostning=periodeomk,
             )
@@ -1199,7 +1205,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         # Aggregate
         total_hovedstol = sum(r.hovedstol for _, r in comp_results)
         total_kursvaerdi = sum(r.kursvaerdi for _, r in comp_results)
-        total_udst = sum(r.udstedelsesomkostning for _, r in comp_results)
+        total_udst = sum(r.udstedelsesomkostninger for _, r in comp_results)
         total_kontant = sum(r.kontant for _, r in comp_results)
         ydelse_bs = sum(r.monthly_ydelse_before_tax for _, r in comp_results)
         ydelse_es = sum(r.monthly_ydelse_after_tax for _, r in comp_results)
@@ -1216,7 +1222,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         # Weighted-average kurs
         if total_hovedstol > _ZERO:
             gns_kurs = (
-                sum(r.gns_kurs * r.hovedstol for _, r in comp_results) / total_hovedstol
+                sum(r.kurs * r.hovedstol for _, r in comp_results) / total_hovedstol
             )
         else:
             gns_kurs = Decimal(100)
@@ -1227,7 +1233,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                 total_hovedstol=total_hovedstol,
                 gns_kurs=gns_kurs,
                 total_kursvaerdi=total_kursvaerdi,
-                total_udstedelsesomkostning=total_udst,
+                total_udstedelsesomkostninger=total_udst,
                 total_kontant=total_kontant,
                 monthly_ydelse_before_tax=ydelse_bs,
                 monthly_ydelse_after_tax=ydelse_es,
@@ -1329,10 +1335,12 @@ def amortization_schedule(
         comp_monthly.append((monthly, ppy, bidrag_charge))
 
     # n_years: max of nominal maturity and actual T-lån term (ceil to years)
-    n_years = int(max(
-        max(spec.maturity_years for spec in alt.components),
-        max((len(m) + p - 1) // p for m, p, _ in comp_monthly),
-    ))
+    n_years = int(
+        max(
+            max(spec.maturity_years for spec in alt.components),
+            max((len(m) + p - 1) // p for m, p, _ in comp_monthly),
+        )
+    )
 
     years: list[AmortizationYear] = []
     for year in range(1, n_years + 1):

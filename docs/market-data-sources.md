@@ -408,9 +408,9 @@ Kort Rente:
 | Kort Rente | 2,59% | 2,61% | 3,7% | **100,01** | 2.314 |
 
 This page gives you bond prices for fixed-rate obligations (95.45, 99.70) which map directly
-to `LoanSpec.price`. The F3/F5 kurs values (93.52, 89.24) represent the underlying
+to `LoanSpec.kurs`. The F3/F5 kurs values (93.52, 89.24) represent the underlying
 obligations' market prices — relevant for understanding kursfradrag but not for
-`LoanSpec.price` on flexlån, which should remain 100 (par). Flexlån are issued and
+`LoanSpec.kurs` on flexlån, which should remain 100 (par). Flexlån are issued and
 refinanced at par; the kurs values here reflect the bond market price at the current
 rate-setting auction, not the borrower's loan price.
 
