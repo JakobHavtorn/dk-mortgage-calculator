@@ -22,6 +22,7 @@ from boligregner.engine import (
 from boligregner.mcp_server import mcp
 from boligregner.models import (
     CalculatorInput,
+    CalculatorResult,
     FinancingAlternative,
     LoanComponent,
     LoanSpec,
@@ -4035,6 +4036,32 @@ class TestMcpTool:
         expected = calculate(CalculatorInput.model_validate(arguments))
         result = self._call(**arguments).structured_content
         assert result == expected.model_dump(mode="json")
+
+    def test_arguments_match_the_api(self):
+        """The tool lists the fields of CalculatorInput by hand. Add new ones there."""
+        (tool,) = [
+            t for t in asyncio.run(mcp.list_tools()) if t.name == "calculate_mortgage"
+        ]
+        only_in_the_tool = {"preset"}
+        arguments = set(tool.input_schema["properties"]) - only_in_the_tool
+        assert arguments == set(CalculatorInput.model_fields)
+
+    @pytest.mark.parametrize(
+        "name, value",
+        [
+            ("desired_provenu", 3000000),
+            ("start_date", "2027-01-01"),
+            ("horizon_years", 7),
+            ("tax_rate", 0.25),
+            ("tax_deduction", "couple"),
+            ("rate_shocks", [0.01]),
+        ],
+    )
+    def test_argument_reaches_the_engine(self, name, value):
+        data = PRESETS["default"].model_dump() | {name: value}
+        expected = calculate(CalculatorInput.model_validate(data))
+        result = self._call(preset="default", **{name: value}).structured_content
+        assert CalculatorResult.model_validate(result) == expected
 
     def test_argument_overrides_the_preset(self):
         expected = calculate(PRESETS["default"].model_copy(update={"horizon_years": 7}))
