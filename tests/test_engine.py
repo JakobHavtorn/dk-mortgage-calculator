@@ -432,6 +432,49 @@ class TestTLån:
                 f"monthly_ydelse_end {row.monthly_ydelse_end_after_tax} should be < {ydelse_bs} (after tax)"
             )
 
+    def test_interest_only_then_fixed_payment(self):
+        """10 years of interest, then 12,000 kr./md until the debt is paid off."""
+        loan = dict(
+            loan_type=LoanType.T,
+            rate=Decimal("0.038"),
+            fixed_monthly_ydelse=Decimal(12000),
+        )
+        inp = _make_single_alt(**loan, interest_only_years=10)
+        alt = calculate(inp).alternatives[0]
+        component = alt.components[0]
+        years = amortization_schedule(inp, 0).years
+        bidrag = Decimal("0.006") * alt.total_hovedstol / 12
+
+        interest = alt.total_hovedstol * Decimal("0.038") / 12
+        assert round(alt.monthly_ydelse_before_tax, 6) == round(interest + bidrag, 6)
+        assert component.monthly_ydelse_with_afdrag_before_tax == 12000 + bidrag
+
+        assert all(y.afdrag == 0 for y in years[:10])
+        assert round(years[10].ydelse, 6) == round(12 * (12000 + bidrag), 6)
+        assert years[-1].restgaeld == 0
+
+        without = calculate(_make_single_alt(**loan)).alternatives[0].components[0]
+        assert component.actual_maturity_years == without.actual_maturity_years + 10
+
+    @pytest.mark.parametrize("horizon_years", [5, 10, 12])
+    def test_interest_only_scenarios_match_schedule(self, horizon_years):
+        inp = _make_single_alt(
+            loan_type=LoanType.T,
+            rate=Decimal("0.038"),
+            fixed_monthly_ydelse=Decimal(12000),
+            interest_only_years=10,
+        ).model_copy(update={"horizon_years": horizon_years})
+        alt = calculate(inp).alternatives[0]
+        row = next(s for s in alt.scenarios if s.rate_shock == 0)
+        years = amortization_schedule(inp, 0).years[:horizon_years]
+        assert round(row.restgaeld, 6) == round(years[-1].restgaeld, 6)
+        assert round(row.afdrag_total, 6) == round(sum(y.afdrag for y in years), 6)
+        if horizon_years < 10:
+            difference = row.monthly_ydelse_end_after_tax - alt.monthly_ydelse_after_tax
+            assert round(difference, 6) == 0
+        else:
+            assert row.monthly_ydelse_end_after_tax > alt.monthly_ydelse_after_tax
+
     def test_solve_for_n(self):
         """Known values: 1M at 4% annual, payment 4774.15 → n ≈ 360 months.
         The exact annuity for 360 months is 4774.153, so 4774.15 needs 361 months.

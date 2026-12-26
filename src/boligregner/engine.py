@@ -356,6 +356,22 @@ def _solve_for_n(hovedstol: Decimal, monthly_rate: Decimal, payment: Decimal) ->
     return n_ceil
 
 
+def _fixed_payment_periods(
+    hovedstol: Decimal,
+    periodic_rate: Decimal,
+    payment: Decimal,
+    interest_only_periods: int,
+    max_periods: int,
+) -> int:
+    """Term of a T-lån: the interest-only periods, then the fixed payment until paid off.
+
+    Returns max_periods if the payment never pays off the loan. The term can be
+    longer than max_periods.
+    """
+    amortizing = _solve_for_n(hovedstol, periodic_rate, payment)
+    return max_periods if amortizing < 0 else interest_only_periods + amortizing
+
+
 def _amortize(
     hovedstol: Decimal,
     rate_path: list[Decimal],
@@ -581,7 +597,8 @@ def _aap(
 
     rate_path: per-period annual effective rates.
     interest_only_months: if > 0, the first N payments are interest-only.
-    payment: if provided (T-lån), use this fixed payment for all periods.
+    payment: if provided (T-lån), use this fixed payment after the
+        interest-only periods.
     ppy: payments per year (12 monthly, 4 quarterly).
     bidragssats: annual bidrag fee. For T-lån (payment mode), bidrag is
         charged on the declining post-payment balance. For other loan types,
@@ -590,8 +607,8 @@ def _aap(
     r0 = _periodic_rate(rate_path[0], ppy) if rate_path else _ZERO
     cfs: list[Decimal] = [net_disbursement]
 
-    if payment is not None and bidragssats > _ZERO:
-        # T-lån with bidrag: amortize to get declining balance, then
+    if payment is not None:
+        # T-lån: amortize to get declining balance, then
         # charge bidrag on the outstanding balance each period.
         # Use the plain amortization rate (rate_path[0] minus bidragssats)
         # for balance tracking — bidrag is an admin fee, not interest,
@@ -603,15 +620,14 @@ def _aap(
                 hovedstol,
                 amort_path,
                 n_months,
+                interest_only_months=interest_only_months,
                 payment=payment,
                 ppy=ppy,
             )
         )
-        for interest, principal, post_balance in periodic_flows:
-            bidrag_q = bidragssats * post_balance / Decimal(ppy)
-            cfs.append(-(payment + bidrag_q))
-    elif payment is not None:
-        cfs += [-payment] * n_months
+        for i, (interest, _, post_balance) in enumerate(periodic_flows):
+            paid = interest if i < interest_only_months else payment
+            cfs.append(-(paid + bidragssats * post_balance / Decimal(ppy)))
     else:
         bidrag_charge = (
             bidragssats * hovedstol / Decimal(ppy) if bidragssats > _ZERO else _ZERO
@@ -745,15 +761,17 @@ def _compute_component(
     fixed_payment = _fixed_payment(spec)
     if fixed_payment is not None:
         payment = fixed_payment
-        actual_n = _solve_for_n(hovedstol, r, fixed_payment)
-        if actual_n < 0:
-            actual_n = n
+        if io_months > 0:
+            payment = hovedstol * r
+            payment_with_afdrag = fixed_payment
+        actual_n = _fixed_payment_periods(hovedstol, r, fixed_payment, io_months, n)
         actual_maturity_years = Decimal(actual_n) / Decimal(ppy)
         aap = _aap(
             hovedstol,
             aap_rate_path,
             actual_n,
             kontant,
+            interest_only_months=io_months,
             payment=fixed_payment,
             ppy=ppy,
             bidragssats=spec.bidragssats,
@@ -1043,10 +1061,10 @@ def _horizon_scenarios(
                     path[horizon_n - 1] if horizon_n <= len(path) else path[-1], ppy
                 )
                 interest_end = balance * r_end
-                if fixed_payment is not None:
-                    annuity_end = fixed_payment
-                elif horizon_n < io_months:
+                if horizon_n < io_months:
                     annuity_end = interest_end
+                elif fixed_payment is not None:
+                    annuity_end = fixed_payment
                 else:
                     annuity_end = _annuity_payment(balance, r_end, remaining)
                 payments_slut.append(
@@ -1302,14 +1320,15 @@ def amortization_schedule(
         fixed_payment = _fixed_payment(spec)
         if fixed_payment is not None:
             r = _periodic_rate(_amortization_rate(spec), ppy)
-            actual_n = _solve_for_n(comp.hovedstol, r, fixed_payment)
-            if actual_n < 0:
-                actual_n = n
+            actual_n = _fixed_payment_periods(
+                comp.hovedstol, r, fixed_payment, io_months, n
+            )
             monthly = list(
                 _amortize(
                     comp.hovedstol,
                     path,
                     actual_n,
+                    interest_only_months=io_months,
                     payment=fixed_payment,
                     ppy=ppy,
                 )

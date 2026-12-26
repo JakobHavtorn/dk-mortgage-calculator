@@ -162,7 +162,8 @@ class LoanSpec(BaseModel):
         default=None,
         description="Fixed ydelse for T-lån in kr. per month, excluding bidrag, "
         "whatever payments_per_year is (overrides annuity calculation). "
-        "The loan term adjusts to fit this payment.",
+        "The loan term adjusts to fit this payment. With interest_only_years, the "
+        "payment starts after those years.",
     )
     reference_rate: Decimal | None = Field(
         default=None,

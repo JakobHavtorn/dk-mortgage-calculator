@@ -1430,7 +1430,7 @@ async function renderResults(result) {
     html += '<p class="tax-note">Ydelsen er omregnet til kr. pr. måned. Klik på et alternativ for at se terminsydelsen: det beløb, du betaler hver gang.</p>';
   }
   alts.forEach(alt => alt.components.filter(c => c.monthly_ydelse_with_afdrag_before_tax !== null).forEach(c => {
-    html += '<p class="tax-note">' + escapeHtml(alt.label + ' er afdragsfrit i ' + c.interest_only_years + ' år. Lånets ydelse f.s. stiger fra ' + fmtDKK(c.monthly_ydelse_before_tax) + ' til ' + fmtDKK(c.monthly_ydelse_with_afdrag_before_tax) + ' kr./md, når afdrag begynder i år ' + (c.interest_only_years + 1) + ' (med dagens rente).') + '</p>';
+    html += '<p class="tax-note">' + escapeHtml(alt.label + ' er afdragsfrit i ' + c.interest_only_years + ' år. Lånets ydelse f.s. går fra ' + fmtDKK(c.monthly_ydelse_before_tax) + ' til ' + fmtDKK(c.monthly_ydelse_with_afdrag_before_tax) + ' kr./md, når afdrag begynder i år ' + (c.interest_only_years + 1) + (c.loan_type === 't' ? '.' : ' (med dagens rente).')) + '</p>';
   }));
 
   // horizon analysis
