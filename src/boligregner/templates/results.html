@@ -920,7 +920,7 @@ function buildAltBlock(alt, idx, isNew) {
     }
     // T-lån: fixed ydelse
     if (rt === 't') {
-      html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="100" min="0" value="' + (realkredit.fixed_ydelse ? escapeHtml(realkredit.fixed_ydelse) : '') + '"></div>';
+      html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="100" min="0" value="' + (realkredit.fixed_monthly_ydelse ? escapeHtml(realkredit.fixed_monthly_ydelse) : '') + '"></div>';
     }
     // Afdragsfrihed
     html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + realkredit.interest_only_years + '"></div>';
@@ -989,7 +989,7 @@ function syncBlockFormToAltData(block) {
     if (priceEl) realkredit.price = priceEl.value;
     // Fixed ydelse
     const fyEl = block.querySelector('.comp-fixed-ydelse');
-    if (realkredit.loan_type === 't' && fyEl) realkredit.fixed_ydelse = fyEl.value;
+    if (realkredit.loan_type === 't' && fyEl) realkredit.fixed_monthly_ydelse = fyEl.value;
     // Afdragsfrihed
     const ioEl = block.querySelector('.comp-io');
     if (ioEl) realkredit.interest_only_years = parseInt(ioEl.value, 10) || 0;
@@ -1043,8 +1043,8 @@ function onLoanTypeChange(select) {
       if (!TYPES_WITH_KURS.includes(newType)) realkredit.price = '100';
       else if (realkredit.price === '100') realkredit.price = '94.52';
     }
-    if (newType === 't' && !realkredit.fixed_ydelse) realkredit.fixed_ydelse = '9900';
-    if (newType !== 't') realkredit.fixed_ydelse = null;
+    if (newType === 't' && !realkredit.fixed_monthly_ydelse) realkredit.fixed_monthly_ydelse = '9900';
+    if (newType !== 't') realkredit.fixed_monthly_ydelse = null;
   }
 
   // Rebuild the block
@@ -1098,7 +1098,7 @@ function addAlt() {
   const newAlt = {
     label: 'Nyt alternativ',
     components: [
-      { component: 'realkredit', loan_type: 'f3', rate: '0.035', price: '100', maturity_years: 30, issue_costs_pct: '0.0177', issue_costs_nominal: null, redemption_price: '100', provenu_share: '1', bidragssats: '0.006', interest_only_years: 0, fixed_ydelse: null, reference_rate: null, margin: null },
+      { component: 'realkredit', loan_type: 'f3', rate: '0.035', price: '100', maturity_years: 30, issue_costs_pct: '0.0177', issue_costs_nominal: null, redemption_price: '100', provenu_share: '1', bidragssats: '0.006', interest_only_years: 0, fixed_monthly_ydelse: null, reference_rate: null, margin: null },
     ],
   };
   const block = buildAltBlock(newAlt, idx, true);
@@ -1121,7 +1121,7 @@ function addBankLoan(btn) {
     component: 'bank', loan_type: 'f1', rate: '0.045', price: '100',
     maturity_years: 30, issue_costs_pct: '0', issue_costs_nominal: null,
     redemption_price: '100', provenu_share: String(bankShare),
-    bidragssats: '0', interest_only_years: 0, fixed_ydelse: null,
+    bidragssats: '0', interest_only_years: 0, fixed_monthly_ydelse: null,
     reference_rate: null, margin: null,
   });
   block.dataset.altData = JSON.stringify(altData);
@@ -1219,9 +1219,9 @@ function gatherFormInput() {
       // Fixed ydelse (T-lån)
       const fyEl = block.querySelector('.comp-fixed-ydelse');
       if (loanType === 't') {
-        realkredit.fixed_ydelse = fyEl ? fyEl.value : '9900';
+        realkredit.fixed_monthly_ydelse = fyEl ? fyEl.value : '9900';
       } else {
-        realkredit.fixed_ydelse = null;
+        realkredit.fixed_monthly_ydelse = null;
       }
       // Afdragsfrihed
       const ioEl = block.querySelector('.comp-io');
@@ -1337,10 +1337,10 @@ function applyFlash() {
 }
 
 async function renderResults(result) {
-  // Find cheapest by ydelse_after_tax
+  // Find cheapest by monthly_ydelse_after_tax
   let cheapestYdelseIdx = 0;
   result.alternatives.forEach((alt, i) => {
-    if (Number(alt.ydelse_after_tax) < Number(result.alternatives[cheapestYdelseIdx].ydelse_after_tax)) cheapestYdelseIdx = i;
+    if (Number(alt.monthly_ydelse_after_tax) < Number(result.alternatives[cheapestYdelseIdx].monthly_ydelse_after_tax)) cheapestYdelseIdx = i;
   });
 
   let html = '';
@@ -1373,9 +1373,9 @@ async function renderResults(result) {
     html += '<td class="num" data-key="kursvaerdi_' + i + '" data-value="' + Number(alt.total_kursvaerdi) + '">' + fmtDKK(alt.total_kursvaerdi) + '</td>';
     html += '<td class="num" data-key="udst_' + i + '" data-value="' + Number(alt.total_udstedelsesomkostning) + '">' + fmtDKK(alt.total_udstedelsesomkostning) + '</td>';
     html += '<td class="num" data-key="kontant_' + i + '" data-value="' + Number(alt.total_kontant) + '">' + fmtDKK(alt.total_kontant) + '</td>';
-    html += '<td class="num" data-key="ydelse_bt_' + i + '" data-value="' + Number(alt.ydelse_before_tax) + '">' + fmtDKK(alt.ydelse_before_tax) + '</td>';
-    let ydelseAtHtml = fmtDKK(alt.ydelse_after_tax);
-    html += '<td class="num" data-key="ydelse_at_' + i + '" data-value="' + Number(alt.ydelse_after_tax) + '">' + ydelseAtHtml + '</td>';
+    html += '<td class="num" data-key="ydelse_bt_' + i + '" data-value="' + Number(alt.monthly_ydelse_before_tax) + '">' + fmtDKK(alt.monthly_ydelse_before_tax) + '</td>';
+    let ydelseAtHtml = fmtDKK(alt.monthly_ydelse_after_tax);
+    html += '<td class="num" data-key="ydelse_at_' + i + '" data-value="' + Number(alt.monthly_ydelse_after_tax) + '">' + ydelseAtHtml + '</td>';
     let aapHtml = fmtPct(alt.aap_before_tax);
     html += '<td class="num" data-key="aap_' + i + '" data-value="' + Number(alt.aap_before_tax) + '">' + aapHtml + '</td>';
     html += '</tr>';
@@ -1385,8 +1385,8 @@ async function renderResults(result) {
   const alts = result.alternatives;
   const maxHovedstol = Math.max(...alts.map(a => Number(a.total_hovedstol)));
   const minHovedstol = Math.min(...alts.map(a => Number(a.total_hovedstol)));
-  const maxYdelse = Math.max(...alts.map(a => Number(a.ydelse_after_tax)));
-  const minYdelse = Math.min(...alts.map(a => Number(a.ydelse_after_tax)));
+  const maxYdelse = Math.max(...alts.map(a => Number(a.monthly_ydelse_after_tax)));
+  const minYdelse = Math.min(...alts.map(a => Number(a.monthly_ydelse_after_tax)));
   const maxAap = Math.max(...alts.map(a => Number(a.aap_before_tax)));
   const minAap = Math.min(...alts.map(a => Number(a.aap_before_tax)));
   html += '<tr class="forskel">';
@@ -1398,6 +1398,9 @@ async function renderResults(result) {
   html += '</tr>';
   html += '</tbody></table></div>';
   html += taxNote(result);
+  if (alts.some(a => a.components.some(c => c.payments_per_year !== 12))) {
+    html += '<p class="tax-note">Ydelsen er omregnet til kr. pr. måned. Klik på et alternativ for at se terminsydelsen: det beløb, du betaler hver gang.</p>';
+  }
 
   // horizon analysis
   const horizonYears = currentInput ? currentInput.horizon_years : 5;
@@ -1413,8 +1416,8 @@ async function renderResults(result) {
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_slut) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_slut) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';

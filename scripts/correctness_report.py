@@ -133,7 +133,7 @@ def _rows_for_case(case: dict) -> list[Row]:
         )
 
     if "ydelse" in exp:
-        actual = alt.ydelse_before_tax
+        actual = alt.monthly_ydelse_before_tax
         expected = exp["ydelse"]
         rows.append(
             (

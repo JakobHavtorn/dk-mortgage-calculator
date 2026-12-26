@@ -39,14 +39,14 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 - `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. Rate shocks affect amortization rate, redemption at par.
-- `T` — T-lån: fixed ydelse (`fixed_ydelse`, kr. per month), variable duration. `_solve_for_n()` computes duration from the fixed payment. Rate shocks change duration, not payment. Negative amortization when payment < interest (balance grows).
+- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. `_solve_for_n()` computes duration from the fixed payment. Rate shocks change duration, not payment. Negative amortization when payment < interest (balance grows).
 - `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. Uses a constant-rate-per-scenario model (same as flexlån for ÅOP). The horizon rate path applies an additional ACT/360→ACT/365 day-count conversion plus quarterly compounding via `_cita_rate_adjustment()` (PR #37); the ÅOP path is intentionally unchanged.
 - `CIBOR` — CIBOR-referencerente: same structure as CITA, being phased out in favor of DESTR.
 - `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
 
 ### Afdragsfrihed
 
-**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `ydelse_before_tax` reports the post-IO annuity payment. Available on all loan types — a cross-cutting feature, not a loan type.
+**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `monthly_ydelse_before_tax` reports the post-IO annuity payment. Available on all loan types — a cross-cutting feature, not a loan type.
 
 ## Key constraints
 
@@ -54,7 +54,7 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 All monetary values in the engine are `Decimal`. Never use `float` for money. The `decimal` module's `ln()` and `ROUND_CEILING` are used for precision-critical calculations like `_solve_for_n()`.
 
 ### Payment period
-`_amortize()` and the other primitives work per payment period (`payments_per_year`). `fixed_ydelse` and every `ydelse` in a `CalculatorResult` are per month. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
+`_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
 
 ### Backward compatibility
 New fields on Pydantic models must default to preserve existing behavior. Existing tests must pass unchanged. Existing presets must produce identical results.

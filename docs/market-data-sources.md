@@ -541,7 +541,7 @@ parameter (not hardcoded in the preset dict).
 | Tax rate | `engine.py:152`, `models.py:243` | 0.336 (33.6%) | User-specific, not market data |
 | Bank share | `_make_alt` parameter | 0.20 (80/20 split) | User choice, not market data |
 | Rate shocks | `models.py:246` | [-2%, 0, +2%] | Analysis parameter, not market data |
-| T-lån fixed_ydelse | `models.py:121` (LoanSpec field) | None (user must set) | Loan-specific, not market data |
+| T-lån fixed_monthly_ydelse | `models.py:121` (LoanSpec field) | None (user must set) | Loan-specific, not market data |
 | Maturity years | `engine.py:74` | 30 | Loan choice, not market data |
 
 ---

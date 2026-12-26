@@ -382,6 +382,16 @@ async function loadData() {
   }
 }
 
+const LOAN_NAMES = {realkredit: 'realkreditlån', bank: 'banklån'};
+const PAYMENT_PERIODS = {1: 'pr. år', 2: 'pr. halvår', 4: 'pr. kvartal', 12: 'pr. måned'};
+/** Return the overview row with the amount the borrower pays each time on one loan. */
+function terminsydelseRow(loan) {
+  const period = PAYMENT_PERIODS[loan.payments_per_year] || '× ' + loan.payments_per_year + ' pr. år';
+  const afterInterestOnly = loan.interest_only_years > 0 ? ' (efter afdragsfrihed)' : '';
+  const name = LOAN_NAMES[loan.component] || loan.component;
+  return row('Terminsydelse f.s., ' + name + afterInterestOnly, fmtDKK(loan.terminsydelse) + ' kr. ' + period);
+}
+
 function renderPage(result, sched) {
   const alt = result.alternatives[ALT_INDEX];
   if (!alt) {
@@ -402,8 +412,9 @@ function renderPage(result, sched) {
   html += row('Kursværdi', fmtDKK(alt.total_kursvaerdi) + ' kr.');
   html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostning) + ' kr.');
   html += row('Kontant', fmtDKK(alt.total_kontant) + ' kr.');
-  html += row('Ydelse f.s.', fmtDKK(alt.ydelse_before_tax) + ' kr./md');
-  html += row('Ydelse e.s.', fmtDKK(alt.ydelse_after_tax) + ' kr./md');
+  html += row('Ydelse f.s.', fmtDKK(alt.monthly_ydelse_before_tax) + ' kr./md');
+  html += row('Ydelse e.s.', fmtDKK(alt.monthly_ydelse_after_tax) + ' kr./md');
+  alt.components.forEach(c => { html += terminsydelseRow(c); });
   html += row('ÅOP f.s.', fmtPct(alt.aap_before_tax));
   html += '</tbody></table></div>';
   html += taxNote(result);
@@ -420,8 +431,8 @@ function renderPage(result, sched) {
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_slut) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_slut) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';

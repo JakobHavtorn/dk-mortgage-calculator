@@ -49,7 +49,7 @@ mortgage system; this document tracks the engine's scope.
 |---|---|---|
 | Interest-only (afdragsfrihed) | `LoanSpec.interest_only_years` | ✅ Implemented |
 | Deep-discount bonds | `LoanSpec.coupon_rate` on FIXED | ✅ Implemented |
-| T loan fixed payment | `LoanSpec.fixed_ydelse` (kr. per month) | ✅ Implemented |
+| T loan fixed payment | `LoanSpec.fixed_monthly_ydelse` (kr. per month) | ✅ Implemented |
 | Reference-rate loans (CITA/CIBOR/DESTR) | `reference_rate` + `margin` | ✅ Implemented |
 | DESTR daily compounding | `_daily_to_monthly()` conversion | ✅ Implemented |
 | CITA day-count + compounding (horizon only) | `_cita_rate_adjustment()` — ACT/360→ACT/365 + quarterly compounding | ✅ Implemented (PR #37, horizon path only; ÅOP path intentionally unchanged) |
@@ -84,7 +84,7 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 - The limit applies to the interest + bidrag of all loans in an alternative together.
 - Each loan gets a share of the tax value in proportion to its interest + bidrag, so the loans add up to the alternative.
 - A year is 12 months from the start date, not a calendar year.
-- `ydelse_after_tax`, `ydelse_start` and `ydelse_slut` are per month. They test 12 × the interest + bidrag in them against the limit.
+- `monthly_ydelse_after_tax`, `monthly_ydelse_start` and `monthly_ydelse_slut` are per month. They test 12 × the interest + bidrag in them against the limit.
 - The engine knows no other capital income. If other loans use part of the limit, the result is too optimistic.
 - With a limit, after-tax results are not proportional to the loan amount.
 
