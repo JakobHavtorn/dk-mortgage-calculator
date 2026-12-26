@@ -556,19 +556,16 @@ svg.chart { display: block; width: 100%; height: auto; }
 .bar-navy { fill: var(--navy); }
 .bar-cyan { fill: var(--cyan); }
 .bar-lime { fill: var(--lime); }
-.bar-navy-light { fill: var(--navy); opacity: 0.5; }
-.bar-cyan-light { fill: var(--cyan); opacity: 0.5; }
-.bar-lime-light { fill: var(--lime); opacity: 0.5; }
-.bar-navy-dark { fill: var(--navy); opacity: 0.8; }
-.bar-cyan-dark { fill: var(--cyan); opacity: 0.8; }
-.bar-lime-dark { fill: var(--lime); opacity: 0.8; }
+.bar-amber { fill: #F59E0B; }
+.bar-purple { fill: #8B5CF6; }
 .line-navy { stroke: var(--navy); stroke-width: 2.5; fill: none; }
 .line-cyan { stroke: var(--cyan); stroke-width: 2.5; fill: none; }
 .line-lime { stroke: var(--lime); stroke-width: 2.5; fill: none; }
 .axis-line { stroke: var(--border); stroke-width: 1; }
+.zero-line { stroke: var(--zero-line); stroke-width: 1; }
 .axis-text { font-size: 10px; fill: var(--muted); }
 .axis-text-bold { font-size: 10px; fill: var(--text); font-weight: 600; }
-.chart-billigst-label { font-size: 9px; font-weight: 700; fill: var(--navy); }
+.chart-billigst-label { font-size: 9px; font-weight: 700; fill: var(--navy); stroke: var(--surface); stroke-width: 3; paint-order: stroke; }
 
 /* Changed-value flash */
 @keyframes flash-down {
@@ -1458,16 +1455,24 @@ function renderPeriodeomkostningChart(result) {
     if (v > maxVal) maxVal = v;
     if (v < minVal) minVal = v;
   }));
-  const range = maxVal - minVal || 1;
-  const yMax = maxVal + range * 0.1;
-  const yMin = minVal - range * 0.1;
-  const yRange = yMax - yMin || 1;
+  // Round tick step (1, 2 or 5 × 10^n, at least 1.000 kr.) so that zero is always a tick
+  const padding = (maxVal - minVal) * 0.1;
+  const rawStep = Math.max((maxVal - minVal + padding) / 5, 1000);
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const tickStep = [1, 2, 5, 10].find(m => m * magnitude >= rawStep) * magnitude;
+  // Pad only the sides that have bars: without negative values the axis starts at zero
+  const lastTick = Math.max(Math.ceil((maxVal + (maxVal > 0 ? padding : 0)) / tickStep), minVal < 0 ? 0 : 1);
+  const firstTick = Math.floor((minVal - (minVal < 0 ? padding : 0)) / tickStep);
+  const yMin = firstTick * tickStep;
+  const yRange = (lastTick - firstTick) * tickStep;
 
   const groupW = chartW / nAlts;
   const barW = groupW / (nShocks + 1) * 0.7;
   const barGap = groupW / (nShocks + 1) * 0.3;
 
   function yScale(v) { return chartH - ((v - yMin) / yRange) * chartH; }
+  function barX(i, j) { return i * groupW + groupW / 2 - (nShocks * barW + (nShocks - 1) * barGap) / 2 + j * (barW + barGap); }
+  function shockOpacity(j) { return SHOCK_OPACITIES[j % SHOCK_OPACITIES.length]; }
 
   // Find cheapest periodeomkostning at the shock closest to 0% for Billigst annotation
   let zeroShockIdx = 0;
@@ -1481,49 +1486,44 @@ function renderPeriodeomkostningChart(result) {
   let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">';
   svg += '<g transform="translate(' + M.left + ',' + M.top + ')">';
 
-  const yTicks = 5;
-  for (let t = 0; t <= yTicks; t++) {
-    const yVal = yMin + (yRange * t / yTicks);
+  for (let t = firstTick; t <= lastTick; t++) {
+    const yVal = t * tickStep;
     const y = yScale(yVal);
     svg += '<line class="axis-line" x1="0" y1="' + y + '" x2="' + chartW + '" y2="' + y + '" stroke-dasharray="2,3" />';
     svg += '<text class="axis-text" x="-8" y="' + (y + 3) + '" text-anchor="end">' + Math.round(yVal / 1000) + 'k</text>';
   }
-  if (yMin < 0 && yMax > 0) {
-    svg += '<line stroke="#999" stroke-width="1" x1="0" y1="' + yScale(0) + '" x2="' + chartW + '" y2="' + yScale(0) + '" />';
-  }
   ha.forEach((alt, i) => {
-    const groupX = i * groupW;
     alt.scenarios.forEach((sc, j) => {
       const v = Number(sc.periodeomkostning);
-      const x = groupX + groupW / 2 - (nShocks * barW + (nShocks - 1) * barGap) / 2 + j * (barW + barGap);
       const yTop = yScale(Math.max(v, 0));
       const barH = Math.abs(yScale(v) - yScale(0));
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
-      svg += '<title>' + escapeHtml(alt.alternative_label) + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.</title>';
+      svg += '<rect class="bar-' + ALT_COLORS[i % ALT_COLORS.length] + '" x="' + barX(i, j) + '" y="' + yTop + '" width="' + barW + '" height="' + barH + '" opacity="' + shockOpacity(j) + '" rx="1">';
+      svg += '<title>' + escapeHtml(alt.alternative_label + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.') + '</title>';
       svg += '</rect>';
     });
     // Billigst annotation for cheapest 0% bar
     if (i === cheapestBarIdx) {
       const v = Number(alt.scenarios[zeroShockIdx].periodeomkostning);
-      const x = groupX + groupW / 2;
-      const y = yScale(v) - 6;
+      const x = barX(i, zeroShockIdx) + barW / 2;
+      const y = yScale(v) + (v < 0 ? 13 : -6);
       svg += '<text class="chart-billigst-label" x="' + x + '" y="' + y + '" text-anchor="middle">Billigst</text>';
     }
-    svg += '<text class="axis-text-bold" x="' + (groupX + groupW / 2) + '" y="' + (chartH + 20) + '" text-anchor="middle">Alt ' + (i + 1) + '</text>';
+    svg += '<text class="axis-text-bold" x="' + (i * groupW + groupW / 2) + '" y="' + (chartH + 20) + '" text-anchor="middle">Alt ' + (i + 1) + '</text>';
   });
-  svg += '<line class="axis-line" x1="0" y1="' + chartH + '" x2="' + chartW + '" y2="' + chartH + '" />';
+  svg += '<line class="zero-line" x1="0" y1="' + yScale(0) + '" x2="' + chartW + '" y2="' + yScale(0) + '" />';
   svg += '<text class="axis-text" transform="rotate(-90,' + (-50) + ',' + (chartH / 2) + ')" x="' + (-50) + '" y="' + (chartH / 2) + '" text-anchor="middle">Periodeomkostning (kr.)</text>';
   svg += '</g></svg>';
 
   let legend = '<div class="chart-legend">';
   ha.forEach((alt, i) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + CHART_COLORS_HEX[i] + '"></span>Alt ' + (i + 1) + ': ' + escapeHtml(alt.alternative_label) + '</div>';
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch dot-' + ALT_COLORS[i % ALT_COLORS.length] + '"></span>Alt ' + (i + 1) + ': ' + escapeHtml(alt.alternative_label) + '</div>';
   });
   legend += '</div>';
   legend += '<div class="chart-legend" style="margin-top:4px">';
   const shockLabels = ha[0].scenarios.map(sc => (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%');
   shockLabels.forEach((label, j) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:#94a3b8;opacity:' + SHOCK_OPACITIES[j] + '"></span>Renteændring ' + label + '</div>';
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:var(--legend-grey);opacity:' + shockOpacity(j) + '"></span>Renteændring ' + label + '</div>';
   });
   legend += '</div>';
 
