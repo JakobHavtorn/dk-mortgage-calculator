@@ -894,7 +894,9 @@ def _horizon_scenarios(
     """For each rate shock: amortize to horizon, apply shock, compute totals."""
     rows: list[ScenarioRow] = []
     # At the original rate, so the same for all shocks.
-    ydelse_start_at = sum((comp.monthly_ydelse_after_tax for _, comp in components), _ZERO)
+    ydelse_start_at = sum(
+        (comp.monthly_ydelse_after_tax for _, comp in components), _ZERO
+    )
 
     for shock in rate_shocks:
         deductible_by_year = [_ZERO] * horizon_years
