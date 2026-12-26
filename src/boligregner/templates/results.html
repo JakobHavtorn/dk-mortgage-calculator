@@ -631,9 +631,9 @@ td.flash-down.cheapest, td.flash-up.cheapest { animation-duration: 1s; }
 <form id="input-form">
 <h3>Indstillinger</h3>
 <div class="form-row">
-<div class="form-field"><label>Boligens værdi (kr.) — valgfrit</label><input id="f-property-value" type="number" step="1000" min="0" placeholder="F.eks. 3000000"></div>
-<div class="form-field"><label>Egen udbetaling (kr.)</label><input id="f-savings" type="number" step="1000" min="0" placeholder="F.eks. 500000"></div>
-<div class="form-field"><label>Ønsket provenu (kr.)</label><input id="f-provenu" type="number" step="1000" min="0"></div>
+<div class="form-field"><label>Boligens værdi (kr.) — valgfrit</label><input id="f-property-value" type="number" step="any" min="0" placeholder="F.eks. 3000000"></div>
+<div class="form-field"><label>Egen udbetaling (kr.)</label><input id="f-savings" type="number" step="any" min="0" placeholder="F.eks. 500000"></div>
+<div class="form-field"><label>Ønsket provenu (kr.)</label><input id="f-provenu" type="number" step="any" min="0"></div>
 <div class="form-field"><label>Skatteprocent</label><input id="f-tax" type="number" step="0.001" min="0" max="1"></div>
 <div class="form-field"><label for="f-tax-deduction">Rentefradrag</label><select id="f-tax-deduction"><option value="one_person">Én person</option><option value="couple">Ægtepar</option><option value="flat">Flad sats, som boligregner.dk</option></select></div>
 <div class="form-field"><label>Horisont (år)</label><input id="f-horizon" type="number" step="1" min="1" max="30"></div>
@@ -946,7 +946,7 @@ function buildAltBlock(alt, idx, isNew) {
     }
     // T-lån: fixed ydelse
     if (rt === 't') {
-      html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="100" min="0" value="' + (realkredit.fixed_monthly_ydelse ? escapeHtml(realkredit.fixed_monthly_ydelse) : '') + '"></div>';
+      html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="any" min="0" value="' + (realkredit.fixed_monthly_ydelse ? escapeHtml(realkredit.fixed_monthly_ydelse) : '') + '"></div>';
     }
     // Afdragsfrihed
     html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + escapeHtml(realkredit.interest_only_years) + '"></div>';
@@ -965,7 +965,7 @@ function buildAltBlock(alt, idx, isNew) {
   html += '<button type="button" class="' + (isNominalMode ? 'active' : '') + '" onclick="toggleIssueCost(this, \'nominal\')">Beløb (kr.)</button>';
   html += '</div>';
   if (isNominalMode) {
-    html += '<input class="comp-issue issue-cost-input" type="number" step="100" min="0" data-mode="nominal" value="' + escapeHtml(issueNominal) + '">';
+    html += '<input class="comp-issue issue-cost-input" type="number" step="any" min="0" data-mode="nominal" value="' + escapeHtml(issueNominal) + '">';
   } else {
     html += '<input class="comp-issue issue-cost-input" type="number" step="0.001" min="0" data-mode="pct" value="' + (Number(issuePct)*100) + '">';
   }
@@ -975,7 +975,7 @@ function buildAltBlock(alt, idx, isNew) {
   // Bank section — add button if no bank, fields + remove if bank exists
   if (bank) {
     html += '<div class="form-row bank-section">';
-    html += '<div class="form-field"><label>Bankandel (%)</label><input class="comp-bank-share" type="number" step="0.5" min="0" max="100" value="' + (bankShare*100) + '"></div>';
+    html += '<div class="form-field"><label>Bankandel (%)</label><input class="comp-bank-share" type="number" step="any" min="0" max="100" value="' + (bankShare*100) + '"></div>';
     html += '<div class="form-field"><label>Bank — Rente (%)</label><input class="comp-bank-rate" type="number" step="0.001" min="0" value="' + (bank ? Number(bank.rate)*100 : 4.5) + '"></div>';
     html += '<button type="button" class="bank-remove-btn" onclick="removeBankLoan(this)">Fjern banklån</button>';
     html += '</div>';
@@ -1100,8 +1100,8 @@ function toggleIssueCost(btn, mode) {
     input.value = oldMode === 'nominal' ? (realkredit && realkredit.udstedelsesomkostninger_pct ? Number(realkredit.udstedelsesomkostninger_pct)*100 : 0) : oldVal;
   } else {
     input.dataset.mode = 'nominal';
-    input.step = '100';
-    input.value = oldMode === 'pct' ? (realkredit && realkredit.udstedelsesomkostninger_kr ? realkredit.udstedelsesomkostninger_kr : (oldVal > 0 ? Math.round(oldVal * 2500000 / 100) : 0)) : oldVal;
+    input.step = 'any';
+    input.value = oldMode === 'pct' ? (realkredit && realkredit.udstedelsesomkostninger_kr ? realkredit.udstedelsesomkostninger_kr : (oldVal > 0 ? Math.round(oldVal * Number(document.getElementById('f-provenu').value) / 100) : 0)) : oldVal;
   }
 }
 
@@ -1200,7 +1200,9 @@ function gatherFormInput() {
   const ejendomsvaerdi = parseFloat(document.getElementById('f-property-value').value);
   if (ejendomsvaerdi) input.ejendomsvaerdi = ejendomsvaerdi; else delete input.ejendomsvaerdi;
   const ejendomstype = document.getElementById('f-ejendomstype').value;
-  if (ejendomstype) input.ejendomstype = ejendomstype; else delete input.ejendomstype;
+  if (ejendomsvaerdi && !ejendomstype) throw new Error('Vælg en ejendomstype, når du angiver boligens værdi.');
+  // The type has no effect without a value
+  if (ejendomsvaerdi) input.ejendomstype = ejendomstype; else delete input.ejendomstype;
   input.rate_shocks = [
     String(Number(document.getElementById('f-shock1').value) / 100),
     String(Number(document.getElementById('f-shock2').value) / 100),
@@ -1285,7 +1287,18 @@ function gatherFormInput() {
 
     input.alternatives.push(altData);
   });
+  checkBankLoans(input);
   return input;
+}
+
+/** Throw if realkredit cannot cover the provenu and an alternative has no bank loan for the rest. */
+function checkBankLoans(input) {
+  if (!input.ejendomsvaerdi || !input.ejendomstype) return;
+  const limit = input.ejendomsvaerdi * LTV_PCT[input.ejendomstype];
+  const missing = Number(input.desired_provenu) - limit;
+  const labels = input.alternatives.filter(a => !a.components.some(c => c.component === 'bank')).map(a => a.label);
+  if (missing <= 0 || labels.length === 0) return;
+  throw new Error('Realkredit dækker højst ' + fmtDKK(limit) + ' kr. Der mangler et banklån på ' + fmtDKK(missing) + ' kr. i: ' + labels.join(', ') + '. Tilføj et banklån, eller øg udbetalingen.');
 }
 
 // ── Wire up property value changes ──

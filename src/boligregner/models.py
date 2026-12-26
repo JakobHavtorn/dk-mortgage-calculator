@@ -377,6 +377,32 @@ class CalculatorInput(_StrictInput):
             raise ValueError("ejendomsvaerdi is required when ejendomstype is set")
         return self
 
+    @property
+    def max_realkredit_provenu(self) -> Decimal | None:
+        """Most provenu that realkredit can fund (belåningsgrænse). None without a property."""
+        if self.ejendomsvaerdi is None or self.ejendomstype is None:
+            return None
+        return self.ejendomsvaerdi * LTV_BRACKETS[self.ejendomstype]
+
+    @model_validator(mode="after")
+    def bank_loan_covers_the_rest(self) -> CalculatorInput:
+        limit = self.max_realkredit_provenu
+        if limit is None or limit >= self.desired_provenu:
+            return self
+        for alternative in self.alternatives:
+            bank_share = sum(
+                c.provenu_share
+                for c in alternative.components
+                if c.component == LoanComponent.BANK
+            )
+            if bank_share == 0:
+                raise ValueError(
+                    f"alternative {alternative.label!r} needs a bank loan of "
+                    f"{self.desired_provenu - limit:.0f} kr.: realkredit covers "
+                    f"at most {limit:.0f} kr. of the property"
+                )
+        return self
+
 
 # ─── Outputs ─────────────────────────────────────────────────────────
 

@@ -23,7 +23,6 @@ from datetime import date, timedelta
 from decimal import ROUND_CEILING, Decimal, getcontext
 
 from .models import (
-    LTV_BRACKETS,
     REFERENCE_RATE_TYPES,
     TAX_NEDSLAG,
     TAX_NEDSLAG_LIMITS,
@@ -1137,13 +1136,10 @@ def _ltv_shares(
     the cap).  Returns ``None`` when no LTV info is given, signalling
     the caller to use the manual ``provenu_share`` values on each spec.
     """
-    if input.ejendomsvaerdi is None or input.ejendomstype is None:
-        return None
-    if input.desired_provenu <= _ZERO:
+    max_realkredit_provenu = input.max_realkredit_provenu
+    if max_realkredit_provenu is None or input.desired_provenu <= _ZERO:
         return None
 
-    ltv = LTV_BRACKETS[input.ejendomstype]
-    max_realkredit_provenu = input.ejendomsvaerdi * ltv
     realkredit_cap = min(max_realkredit_provenu / input.desired_provenu, _ONE)
 
     # Original shares within realkredit and bank, used to distribute
