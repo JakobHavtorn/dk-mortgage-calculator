@@ -368,14 +368,14 @@ class TestTLån:
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_monthly_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(16000),
         )
         result = calculate(inp)
         hovedstol = Decimal(2546000)
         bidrag_charge = Decimal("0.006") * hovedstol / Decimal(12)
         assert (
             result.alternatives[0].monthly_ydelse_before_tax
-            == Decimal(9900) + bidrag_charge
+            == Decimal(16000) + bidrag_charge
         )
 
     def test_duration_extends_with_rate_shock(self):
@@ -383,7 +383,7 @@ class TestTLån:
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_monthly_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(16000),
         )
         result = calculate(inp)
         alternative = result.alternatives[0]
@@ -398,7 +398,7 @@ class TestTLån:
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_monthly_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(16000),
         )
         result = calculate(inp)
         alternative = result.alternatives[0]
@@ -415,12 +415,12 @@ class TestTLån:
         inp = _make_single_alt(
             loan_type=LoanType.T,
             rate=Decimal("0.038"),
-            fixed_monthly_ydelse=Decimal(9900),
+            fixed_monthly_ydelse=Decimal(16000),
         )
         result = calculate(inp)
         hovedstol = Decimal(2546000)
         bidrag_charge = Decimal("0.006") * hovedstol / Decimal(12)
-        ydelse_bs = Decimal(9900) + bidrag_charge
+        ydelse_bs = Decimal(16000) + bidrag_charge
         # Before-tax ydelse in the summary should be fixed_monthly_ydelse + bidrag
         assert result.alternatives[0].monthly_ydelse_before_tax == ydelse_bs
         alternative = result.alternatives[0]
@@ -430,6 +430,106 @@ class TestTLån:
             )
             assert row.monthly_ydelse_end_after_tax < ydelse_bs, (
                 f"monthly_ydelse_end {row.monthly_ydelse_end_after_tax} should be < {ydelse_bs} (after tax)"
+            )
+
+    def test_interest_only_then_fixed_payment(self):
+        """10 years of interest, then 16,000 kr./md until the debt is paid off."""
+        loan = dict(
+            loan_type=LoanType.T,
+            rate=Decimal("0.038"),
+            fixed_monthly_ydelse=Decimal(16000),
+        )
+        inp = _make_single_alt(**loan, interest_only_years=10)
+        alt = calculate(inp).alternatives[0]
+        component = alt.components[0]
+        years = amortization_schedule(inp, 0).years
+        bidrag = Decimal("0.006") * alt.total_hovedstol / 12
+
+        interest = alt.total_hovedstol * Decimal("0.038") / 12
+        assert round(alt.monthly_ydelse_before_tax, 6) == round(interest + bidrag, 6)
+        assert component.monthly_ydelse_with_afdrag_before_tax == 16000 + bidrag
+
+        assert all(y.afdrag == 0 for y in years[:10])
+        assert round(years[10].ydelse, 6) == round(12 * (16000 + bidrag), 6)
+        assert years[-1].restgaeld == 0
+
+        without = calculate(_make_single_alt(**loan)).alternatives[0].components[0]
+        assert component.actual_maturity_years == without.actual_maturity_years + 10
+
+    @pytest.mark.parametrize("horizon_years", [5, 10, 12])
+    def test_interest_only_scenarios_match_schedule(self, horizon_years):
+        inp = _make_single_alt(
+            loan_type=LoanType.T,
+            rate=Decimal("0.038"),
+            fixed_monthly_ydelse=Decimal(16000),
+            interest_only_years=10,
+        ).model_copy(update={"horizon_years": horizon_years})
+        alt = calculate(inp).alternatives[0]
+        row = next(s for s in alt.scenarios if s.rate_shock == 0)
+        years = amortization_schedule(inp, 0).years[:horizon_years]
+        assert round(row.restgaeld, 6) == round(years[-1].restgaeld, 6)
+        assert round(row.afdrag_total, 6) == round(sum(y.afdrag for y in years), 6)
+        if horizon_years < 10:
+            difference = row.monthly_ydelse_end_after_tax - alt.monthly_ydelse_after_tax
+            assert round(difference, 6) == 0
+        else:
+            assert row.monthly_ydelse_end_after_tax > alt.monthly_ydelse_after_tax
+
+    @pytest.mark.parametrize("interest_only_years", [0, 10])
+    def test_too_low_payment_is_raised_to_the_maximum_term(self, interest_only_years):
+        """It is then the same loan as an F1 with the same rate and term."""
+        loan = dict(rate=Decimal("0.038"), interest_only_years=interest_only_years)
+        low = _make_single_alt(
+            loan_type=LoanType.T, fixed_monthly_ydelse=Decimal(9900), **loan
+        )
+        f1 = _make_single_alt(loan_type=LoanType.F1, **loan)
+        raised, expected = (calculate(i).alternatives[0] for i in (low, f1))
+
+        component = raised.components[0]
+        assert component.fixed_monthly_ydelse > 9900
+        assert component.actual_maturity_years == 30
+        assert raised.monthly_ydelse_before_tax == expected.monthly_ydelse_before_tax
+        for row, f1_row in zip(raised.scenarios, expected.scenarios):
+            if row.rate_shock < 0:  # the raised payment stays
+                assert row.restgaeld <= f1_row.restgaeld
+                assert (
+                    row.monthly_ydelse_end_after_tax
+                    >= f1_row.monthly_ydelse_end_after_tax
+                )
+            else:
+                assert row.model_dump() == pytest.approx(f1_row.model_dump())
+        schedule = amortization_schedule(low, 0)
+        for year, f1_year in zip(schedule.years, amortization_schedule(f1, 0).years):
+            assert year.model_dump() == pytest.approx(f1_year.model_dump())
+        assert len(schedule.years) == 30
+        assert round(schedule.years[-1].restgaeld, 6) == 0
+
+    def test_payment_is_raised_only_in_the_scenario_that_needs_it(self):
+        """12,000 kr./md pays off the loan in 30 years at 3.8%, but not at 5.8%."""
+        rate = Decimal("0.038")
+        t_loan = calculate(
+            _make_single_alt(
+                loan_type=LoanType.T, rate=rate, fixed_monthly_ydelse=Decimal(12000)
+            )
+        ).alternatives[0]
+        f1 = calculate(_make_single_alt(loan_type=LoanType.F1, rate=rate)).alternatives[
+            0
+        ]
+        assert t_loan.components[0].fixed_monthly_ydelse == 12000
+        for row, f1_row in zip(t_loan.scenarios, f1.scenarios):
+            if row.rate_shock > 0:
+                assert row.restgaeld == f1_row.restgaeld
+            else:
+                assert row.restgaeld < f1_row.restgaeld
+
+    def test_maximum_term(self):
+        with pytest.raises(ValueError, match="T-lån must be at most 31"):
+            LoanSpec(
+                component=LoanComponent.REALKREDIT,
+                loan_type=LoanType.T,
+                rate=Decimal("0.038"),
+                maturity_years=35,
+                fixed_monthly_ydelse=Decimal(16000),
             )
 
     def test_solve_for_n(self):
@@ -2185,7 +2285,7 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.T,
                             rate=Decimal("0.0372"),
                             kurs=Decimal("99.05"),
-                            maturity_years=30,
+                            maturity_years=Decimal("30.5"),
                             udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("25861.80"),
@@ -2251,7 +2351,7 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.T,
                             rate=Decimal("0.0372"),
                             kurs=Decimal("99.05"),
-                            maturity_years=30,
+                            maturity_years=Decimal("30.5"),
                             udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("24472.80"),
@@ -2291,7 +2391,7 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.T,
                             rate=Decimal("0.0372"),
                             kurs=Decimal("99.05"),
-                            maturity_years=30,
+                            maturity_years=Decimal("30.5"),
                             udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("23944.80"),
@@ -2331,7 +2431,7 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.T,
                             rate=Decimal("0.0371"),
                             kurs=Decimal("99.05"),
-                            maturity_years=30,
+                            maturity_years=Decimal("30.5"),
                             udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("23272.80"),
@@ -2371,7 +2471,7 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.T,
                             rate=Decimal("0.0371"),
                             kurs=Decimal("99.05"),
-                            maturity_years=30,
+                            maturity_years=Decimal("30.5"),
                             udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("22807.80"),
@@ -2411,7 +2511,7 @@ REFERENCE_CASES: list[dict] = [
                             loan_type=LoanType.T,
                             rate=Decimal("0.0371"),
                             kurs=Decimal("99.05"),
-                            maturity_years=30,
+                            maturity_years=Decimal("30.5"),
                             udstedelsesomkostninger_kr=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
                             fixed_monthly_ydelse=Decimal("20400.80"),

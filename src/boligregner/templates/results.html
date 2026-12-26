@@ -1429,8 +1429,14 @@ async function renderResults(result) {
   if (alts.some(a => a.components.some(c => c.payments_per_year !== 12))) {
     html += '<p class="tax-note">Ydelsen er omregnet til kr. pr. måned. Klik på et alternativ for at se terminsydelsen: det beløb, du betaler hver gang.</p>';
   }
+  alts.forEach((alt, i) => alt.components.forEach((c, j) => {
+    const loanInput = currentInput.alternatives[i].components[j];
+    if (c.loan_type === 't' && Number(c.fixed_monthly_ydelse) > Number(loanInput.fixed_monthly_ydelse)) {
+      html += '<p class="tax-note">' + escapeHtml(alt.label + ': den faste ydelse er hævet fra ' + fmtDKK(loanInput.fixed_monthly_ydelse) + ' til ' + fmtDKK(c.fixed_monthly_ydelse) + ' kr./md før bidrag, så lånet er betalt ud efter højst ' + Number(loanInput.maturity_years).toLocaleString('da-DK') + ' år.') + '</p>';
+    }
+  }));
   alts.forEach(alt => alt.components.filter(c => c.monthly_ydelse_with_afdrag_before_tax !== null).forEach(c => {
-    html += '<p class="tax-note">' + escapeHtml(alt.label + ' er afdragsfrit i ' + c.interest_only_years + ' år. Lånets ydelse f.s. stiger fra ' + fmtDKK(c.monthly_ydelse_before_tax) + ' til ' + fmtDKK(c.monthly_ydelse_with_afdrag_before_tax) + ' kr./md, når afdrag begynder i år ' + (c.interest_only_years + 1) + ' (med dagens rente).') + '</p>';
+    html += '<p class="tax-note">' + escapeHtml(alt.label + ' er afdragsfrit i ' + c.interest_only_years + ' år. Lånets ydelse f.s. går fra ' + fmtDKK(c.monthly_ydelse_before_tax) + ' til ' + fmtDKK(c.monthly_ydelse_with_afdrag_before_tax) + ' kr./md, når afdrag begynder i år ' + (c.interest_only_years + 1) + (c.loan_type === 't' ? '.' : ' (med dagens rente).')) + '</p>';
   }));
 
   // horizon analysis
