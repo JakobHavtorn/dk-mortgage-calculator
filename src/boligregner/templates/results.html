@@ -197,6 +197,8 @@ tr.cheapest:hover { background: var(--cheapest-hover); }
 
 /* Clickable alternative rows */
 tr.alt-row { cursor: pointer; }
+tr.alt-row a { color: inherit; text-decoration: none; }
+tr.alt-row a:hover, tr.alt-row a:focus-visible { text-decoration: underline; }
 tr.alt-row:hover { background: var(--row-hover); }
 tr.alt-row.cheapest:hover { background: var(--cheapest-hover); }
 
@@ -693,7 +695,24 @@ let previousValues = null;
 function escapeHtml(s) {
   const div = document.createElement('div');
   div.textContent = String(s);
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;');
+}
+
+// ── Calculation in the URL fragment ──
+// The browser never sends the fragment to the server.
+/** Return the CalculatorInput in the URL, or null if there is none. Throws if it is unreadable. */
+function calculationFromUrl() {
+  const json = new URLSearchParams(location.hash.slice(1)).get('beregning');
+  if (json === null) return null;
+  let input = null;
+  try { input = JSON.parse(json); } catch (e) { /* reported below */ }
+  if (!Array.isArray(input?.alternatives)) throw new Error('Beregningen i linket kan ikke læses.');
+  return input;
+}
+window.addEventListener('hashchange', () => location.reload());
+/** Return the URL fragment that carries a CalculatorInput. */
+function calculationFragment(input) {
+  return '#' + new URLSearchParams({beregning: JSON.stringify(input)});
 }
 
 // ── Theme ──
@@ -757,6 +776,11 @@ async function loadPresetAndCalculate() {
     if (!resp.ok) throw new Error('Kunne ikke hente preset: ' + resp.status);
     currentInput = await resp.json();
     populateForm(currentInput);
+    const linkedInput = calculationFromUrl();
+    if (linkedInput) {
+      populateForm(linkedInput);
+      currentInput = linkedInput;
+    }
     await recalculate();
   } catch (e) {
     showError(e.message);
@@ -920,7 +944,7 @@ function buildAltBlock(alt, idx, isNew) {
       html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="100" min="0" value="' + (realkredit.fixed_ydelse ? escapeHtml(realkredit.fixed_ydelse) : '') + '"></div>';
     }
     // Afdragsfrihed
-    html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + realkredit.interest_only_years + '"></div>';
+    html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + escapeHtml(realkredit.interest_only_years) + '"></div>';
   }
   html += '</div>';
 
@@ -1300,7 +1324,11 @@ async function recalculate() {
   }
 }
 
-document.getElementById('input-form').addEventListener('submit', (e) => { e.preventDefault(); recalculate(); });
+document.getElementById('input-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await recalculate();
+  if (currentInput) history.replaceState(null, '', calculationFragment(currentInput));
+});
 
 // ── Number formatting ──
 function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
@@ -1334,6 +1362,7 @@ function applyFlash() {
 }
 
 async function renderResults(result) {
+  const fragment = calculationFragment(currentInput);
   // Find cheapest by ydelse_after_tax
   let cheapestYdelseIdx = 0;
   result.alternatives.forEach((alt, i) => {
@@ -1361,9 +1390,9 @@ async function renderResults(result) {
   result.alternatives.forEach((alt, i) => {
     const color = ALT_COLORS[i % ALT_COLORS.length];
     const isCheapestYdelse = i === cheapestYdelseIdx;
-    let label = '<span class="dot dot-' + color + '"></span>' + escapeHtml(alt.label);
+    let label = '<span class="dot dot-' + color + '"></span><a href="/resultater/alternativ/' + i + escapeHtml(fragment) + '">' + escapeHtml(alt.label) + '</a>';
     if (isCheapestYdelse) label += '<span class="badge">Billigst</span>';
-    html += '<tr class="' + (isCheapestYdelse ? 'cheapest' : '') + ' alt-row" onclick="window.location.href=\'/resultater/alternativ/' + i + '\'">';
+    html += '<tr class="' + (isCheapestYdelse ? 'cheapest' : '') + ' alt-row" onclick="if (!event.target.closest(\'a\')) this.querySelector(\'a\').click()">';
     html += '<td>' + label + '</td>';
     html += '<td class="num" data-key="hovedstol_' + i + '" data-value="' + Number(alt.total_hovedstol) + '">' + fmtDKK(alt.total_hovedstol) + '</td>';
     html += '<td class="num" data-key="gns_kurs_' + i + '" data-value="' + Number(alt.gns_kurs) + '">' + Number(alt.gns_kurs).toFixed(2).replace('.', ',') + '</td>';

@@ -64,6 +64,9 @@ Templates are self-contained HTML with inline CSS/JS. No CDN fonts, no npm, no J
 ### Danish UI
 All user-facing text is in Danish. Number formatting uses `da-DK` locale. API endpoint names are in English; page routes match boligregner.dk's Danish URL structure (`/resultater/beregning`, `/resultater/alternativ/{n}`).
 
+### Calculation in the URL
+`results.html` and `alternative.html` pass the `CalculatorInput` between them in the URL fragment (`#beregning=<JSON>`). Treat it as untrusted input. Keep it in the fragment, not in the path or query: the browser does not send the fragment to the server, so the loan figures stay out of server logs.
+
 ### XSS prevention
 All dynamic content inserted into HTML must go through `escapeHtml()`. This includes labels, dates, and numeric values in attribute contexts.
 
