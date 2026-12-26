@@ -21,15 +21,15 @@ Given a desired net cash amount (ønsket provenu) and a set of financing alterna
 
 ```
 ┌─────────────────────────────────────────────┐
-│  Interface: calculate(CalculatorInput) →     │
+│  Interface: calculate(CalculatorInput) →    │
 │              CalculatorResult               │
 ├─────────────────────────────────────────────┤
-│  hovedstol derivation · annuity math ·       │
+│  hovedstol derivation · annuity math ·      │
 │  ÅOP IRR · 5yr horizon · -2/0/+2% scenarios │
-│  bond pricing · tax deduction · presets      │
+│  bond pricing · tax deduction · presets     │
 └─────────────────────────────────────────────┘
-         │           │            │
-    FastAPI       HTML page    MCP tool
+        │             │            │
+     FastAPI      HTML page     MCP tool
     (adapter)     (adapter)    (adapter)
 ```
 
