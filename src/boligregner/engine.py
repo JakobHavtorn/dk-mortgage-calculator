@@ -10,7 +10,7 @@ Implementation:
   - 5-year horizon: amortize N months, shock the rate, amortize remainder
   - bond payoff at horizon (redemption_price × restgæld / 100)
   - periodeomkostning = ydelse_total + indfrielse − provenu (after tax)
-  - interest-tax deduction (rentefradrag) at the marginal tax rate
+  - tax deduction (rentefradrag) of interest + bidrag, see _TaxRule
 
 All monetary values are Decimal for reproducibility.
 """
@@ -18,11 +18,14 @@ All monetary values are Decimal for reproducibility.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, Decimal, getcontext
 
 from .models import (
     LTV_BRACKETS,
+    TAX_NEDSLAG,
+    TAX_NEDSLAG_LIMITS,
     AlternativeSummary,
     CalculatorInput,
     CalculatorResult,
@@ -613,6 +616,57 @@ def _aap(
     return periodic_irr * Decimal(ppy)
 
 
+# ─── Tax deduction (rentefradrag) ────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _TaxRule:
+    """Tax value of the interest + bidrag that one alternative pays in a year.
+
+    The tax value is ``rate`` up to ``limit`` and ``rate`` minus the nedslag on
+    the rest. Without a limit, ``rate`` applies to every krone. The limit covers
+    all loans of the alternative together, so callers pass the sum over loans.
+    """
+
+    rate: Decimal
+    limit: Decimal | None
+
+    @classmethod
+    def from_input(cls, input: CalculatorInput) -> _TaxRule:
+        return cls(input.tax_rate, TAX_NEDSLAG_LIMITS[input.tax_deduction])
+
+    def average_rate(self, deductible_per_year: Decimal) -> Decimal:
+        """Tax value per krone of a year's interest + bidrag.
+
+        Each loan's share of the tax value is its own interest + bidrag times
+        this rate, so the shares add up to the total.
+        """
+        if self.limit is None or deductible_per_year <= self.limit:
+            return self.rate
+        rate_above_limit = max(self.rate - TAX_NEDSLAG, _ZERO)
+        above = deductible_per_year - self.limit
+        return (self.limit * self.rate + above * rate_above_limit) / deductible_per_year
+
+
+def _payments_after_tax(
+    payments: list[tuple[Decimal, Decimal, int]], tax: _TaxRule
+) -> list[Decimal]:
+    """After-tax payment of each loan in one alternative.
+
+    payments: per loan (payment, deductible part of it, payments per year).
+    The deductible parts are annualized to test them against the yearly limit.
+    """
+    rate = tax.average_rate(
+        sum((deductible * ppy for _, deductible, ppy in payments), _ZERO)
+    )
+    return [payment - deductible * rate for payment, deductible, _ in payments]
+
+
+def _first_deductible(spec: LoanSpec, hovedstol: Decimal) -> Decimal:
+    """Interest + bidrag in the first payment."""
+    return hovedstol * _periodic_rate(_effective_rate(spec), spec.payments_per_year)
+
+
 # ─── Per-component computation ───────────────────────────────────────
 
 
@@ -621,7 +675,12 @@ def _compute_component(
     component_provenu: Decimal,
     tax_rate: Decimal,
 ) -> LoanComponentResult:
-    """Compute all per-component numbers from a LoanSpec + the provenu slice."""
+    """Compute all per-component numbers from a LoanSpec + the provenu slice.
+
+    ``ydelse_after_tax`` uses ``tax_rate`` on all interest + bidrag. The yearly
+    limit depends on the other loans of the alternative; ``calculate()``
+    applies it once it knows them all.
+    """
     kontantlaan = _is_kontantlaan(spec)
     hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
         component_provenu,
@@ -669,8 +728,6 @@ def _compute_component(
         if actual_n < 0:
             actual_n = n
         actual_maturity_years = Decimal(actual_n) / Decimal(ppy)
-        first_interest = hovedstol * r
-        ydelse_es = ydelse_bs - first_interest * tax_rate
         aap = _aap(
             hovedstol,
             aap_rate_path,
@@ -684,8 +741,6 @@ def _compute_component(
         amort_months = n - io_months
         annuity_payment = _annuity_payment(hovedstol, r, amort_months)
         ydelse_bs = annuity_payment + bidrag_charge
-        first_interest = hovedstol * r
-        ydelse_es = ydelse_bs - first_interest * tax_rate
         aap = _aap(
             hovedstol,
             aap_rate_path,
@@ -697,8 +752,6 @@ def _compute_component(
     else:
         annuity_payment = _annuity_payment(hovedstol, r, n)
         ydelse_bs = annuity_payment + bidrag_charge
-        first_interest = hovedstol * r
-        ydelse_es = ydelse_bs - first_interest * tax_rate
         aap = _aap(
             hovedstol,
             aap_rate_path,
@@ -706,6 +759,7 @@ def _compute_component(
             kontant,
             ppy=ppy,
         )
+    ydelse_es = ydelse_bs - _first_deductible(spec, hovedstol) * tax_rate
 
     return LoanComponentResult(
         component=spec.component,
@@ -814,19 +868,21 @@ def _bond_price_with_option(
 def _horizon_scenarios(
     components: list[tuple[LoanSpec, LoanComponentResult]],
     horizon_years: int,
-    tax_rate: Decimal,
+    tax: _TaxRule,
     rate_shocks: list[Decimal],
     total_provenu: Decimal,
 ) -> list[ScenarioRow]:
     """For each rate shock: amortize to horizon, apply shock, compute totals."""
     rows: list[ScenarioRow] = []
+    # At the original rate, so the same for all shocks.
+    ydelse_start_at = sum((comp.ydelse_after_tax for _, comp in components), _ZERO)
 
     for shock in rate_shocks:
-        rente_total = _ZERO
+        deductible_by_year = [_ZERO] * horizon_years
+        payments_slut: list[tuple[Decimal, Decimal, int]] = []
         afdrag_total = _ZERO
         restgaeld_total = _ZERO
         indfrielse_total = _ZERO
-        ydelse_slut_at = _ZERO
         weighted_price = _ZERO
         total_balance = _ZERO
 
@@ -837,7 +893,6 @@ def _horizon_scenarios(
                 LoanComponentResult,
                 Decimal,
                 list[tuple[Decimal, Decimal, Decimal]],
-                Decimal,
                 int,
                 Decimal,
                 Decimal | None,
@@ -868,7 +923,6 @@ def _horizon_scenarios(
                     ppy=ppy,
                 )
             )[:horizon_n]
-            comp_interest = sum(m[0] for m in monthly)
             comp_principal = sum(m[1] for m in monthly)
             balance = monthly[-1][2] if monthly else comp.hovedstol
             total_balance += balance
@@ -878,7 +932,6 @@ def _horizon_scenarios(
                     comp,
                     balance,
                     monthly,
-                    comp_interest,
                     comp_principal,
                     path,
                     fixed_payment,
@@ -894,7 +947,6 @@ def _horizon_scenarios(
             comp,
             balance,
             monthly,
-            comp_interest,
             comp_principal,
             path,
             fixed_payment,
@@ -904,8 +956,11 @@ def _horizon_scenarios(
         ) in component_data:
             ppy = spec.payments_per_year
             bidrag_charge = spec.bidragssats * comp.hovedstol / Decimal(ppy)
-            bidrag_total = bidrag_charge * Decimal(horizon_n)
-            rente_total += (comp_interest + bidrag_total) * (_ONE - tax_rate)
+            for year in range(horizon_years):
+                periods = monthly[year * ppy : (year + 1) * ppy]
+                deductible_by_year[year] += (
+                    sum((m[0] for m in periods), _ZERO) + bidrag_charge * ppy
+                )
             afdrag_total += comp_principal
             restgaeld_total += balance
 
@@ -960,44 +1015,27 @@ def _horizon_scenarios(
                 r_end = _periodic_rate(
                     path[horizon_n - 1] if horizon_n <= len(path) else path[-1], ppy
                 )
+                interest_end = balance * r_end
                 if fixed_payment is not None:
-                    ydelse_shocked = fixed_payment + bidrag_charge
-                    first_interest_shocked = balance * r_end
-                    ydelse_slut_at += ydelse_shocked - first_interest_shocked * tax_rate
-                elif io_months > 0 and horizon_n < io_months:
-                    ydelse_shocked = balance * r_end + bidrag_charge
-                    first_interest_shocked = balance * r_end
-                    ydelse_slut_at += ydelse_shocked - first_interest_shocked * tax_rate
-                elif io_months > 0 and horizon_n >= io_months:
-                    remaining_amort = n - max(horizon_n, io_months)
-                    if remaining_amort > 0:
-                        ydelse_shocked = (
-                            _annuity_payment(balance, r_end, remaining_amort)
-                            + bidrag_charge
-                        )
-                        first_interest_shocked = balance * r_end
-                        ydelse_slut_at += (
-                            ydelse_shocked - first_interest_shocked * tax_rate
-                        )
+                    annuity_end = fixed_payment
+                elif horizon_n < io_months:
+                    annuity_end = interest_end
                 else:
-                    ydelse_shocked = (
-                        _annuity_payment(balance, r_end, remaining) + bidrag_charge
-                    )
-                    first_interest_shocked = balance * r_end
-                    ydelse_slut_at += ydelse_shocked - first_interest_shocked * tax_rate
+                    annuity_end = _annuity_payment(balance, r_end, remaining)
+                payments_slut.append(
+                    (annuity_end + bidrag_charge, interest_end + bidrag_charge, ppy)
+                )
+        rente_total = sum(
+            (d * (_ONE - tax.average_rate(d)) for d in deductible_by_year), _ZERO
+        )
         ydelse_total = rente_total + afdrag_total
         periodeomk = ydelse_total + indfrielse_total - total_provenu
-
-        # After-tax ydelse at start (original rate, same for all shocks)
-        ydelse_start_at = _monthly_payment_after_tax(
-            components, tax_rate, shocked=False
-        )
 
         rows.append(
             ScenarioRow(
                 rate_shock=shock,
                 ydelse_start=ydelse_start_at,
-                ydelse_slut=ydelse_slut_at,
+                ydelse_slut=sum(_payments_after_tax(payments_slut, tax), _ZERO),
                 rente_total=rente_total,
                 afdrag_total=afdrag_total,
                 ydelse_total=ydelse_total,
@@ -1011,29 +1049,25 @@ def _horizon_scenarios(
     return rows
 
 
-def _monthly_payment_after_tax(
-    components: list[tuple[LoanSpec, LoanComponentResult]],
-    tax_rate: Decimal,
-    shocked: bool,
-) -> Decimal:
-    """Sum of monthly payments after tax deduction on interest."""
-    total = _ZERO
-    for spec, comp in components:
-        ppy = spec.payments_per_year
-        annuity_rate = spec.rate
-        bidrag_charge = spec.bidragssats * comp.hovedstol / Decimal(ppy)
-        r = _periodic_rate(annuity_rate, ppy)
-        n = int(_qceil(spec.maturity_years * Decimal(ppy)))
-        io_months = spec.interest_only_years * ppy
-        if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-            ydelse = spec.fixed_ydelse + bidrag_charge
-        elif io_months > 0:
-            ydelse = _annuity_payment(comp.hovedstol, r, n - io_months) + bidrag_charge
-        else:
-            ydelse = _annuity_payment(comp.hovedstol, r, n) + bidrag_charge
-        interest = comp.hovedstol * r
-        total += ydelse - interest * tax_rate
-    return total
+def _apply_tax_rule(
+    components: list[tuple[LoanSpec, LoanComponentResult]], tax: _TaxRule
+) -> list[tuple[LoanSpec, LoanComponentResult]]:
+    """Set each loan's ydelse_after_tax from the tax value of all loans together."""
+    after_tax = _payments_after_tax(
+        [
+            (
+                comp.ydelse_before_tax,
+                _first_deductible(spec, comp.hovedstol),
+                spec.payments_per_year,
+            )
+            for spec, comp in components
+        ],
+        tax,
+    )
+    return [
+        (spec, comp.model_copy(update={"ydelse_after_tax": ydelse}))
+        for (spec, comp), ydelse in zip(components, after_tax)
+    ]
 
 
 # ─── LTV-based realkredit/banklån split ─────────────────────────────
@@ -1104,6 +1138,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         input.start_date.day,
     ) - timedelta(days=1)
 
+    tax = _TaxRule.from_input(input)
     alt_summaries: list[AlternativeSummary] = []
     horizon_analyses: list[HorizonAnalysis] = []
     for alt in input.alternatives:
@@ -1140,9 +1175,9 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
             )
         # Restore original component order
         comp_results.sort(key=lambda pair: pair[0])
-        comp_results: list[tuple[LoanSpec, LoanComponentResult]] = [
-            (spec, comp) for _, spec, comp in comp_results
-        ]
+        comp_results: list[tuple[LoanSpec, LoanComponentResult]] = _apply_tax_rule(
+            [(spec, comp) for _, spec, comp in comp_results], tax
+        )
 
         # Aggregate
         total_hovedstol = sum(r.hovedstol for _, r in comp_results)
@@ -1150,9 +1185,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         total_udst = sum(r.udstedelsesomkostning for _, r in comp_results)
         total_kontant = sum(r.kontant for _, r in comp_results)
         ydelse_bs = sum(r.ydelse_before_tax for _, r in comp_results)
-        ydelse_es = _monthly_payment_after_tax(
-            comp_results, input.tax_rate, shocked=False
-        )
+        ydelse_es = sum(r.ydelse_after_tax for _, r in comp_results)
 
         # Weighted-average ÅOP (by hovedstol)
         if total_hovedstol > _ZERO:
@@ -1190,7 +1223,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         scenarios = _horizon_scenarios(
             comp_results,
             horizon_years,
-            input.tax_rate,
+            tax,
             input.rate_shocks,
             input.desired_provenu,
         )
@@ -1207,6 +1240,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         start_date=input.start_date,
         horizon_date=horizon_date,
         tax_rate=input.tax_rate,
+        tax_deduction=input.tax_deduction,
         alternatives=alt_summaries,
         horizon_analyses=horizon_analyses,
     )
@@ -1222,10 +1256,12 @@ def amortization_schedule(
     """Year-by-year amortization schedule for one alternative.
 
     Amortizes each component at its effective rate, aggregates by year.
-    Returns yearly totals: ydelse, rente (before+after tax), afdrag, restgæld.
+    Returns yearly totals: ydelse and rente (before+after tax), bidrag, afdrag,
+    restgæld. The tax rule applies to each year's interest + bidrag.
     """
     from .models import AmortizationSchedule, AmortizationYear
 
+    tax = _TaxRule.from_input(input)
     alt = input.alternatives[alternative_index]
     ltv_shares = _ltv_shares(input, alt.components)
 
@@ -1284,6 +1320,7 @@ def amortization_schedule(
     for year in range(1, n_years + 1):
         ydelse_y = _ZERO
         rente_y = _ZERO
+        bidrag_y = _ZERO
         afdrag_y = _ZERO
         restgaeld_y = _ZERO
 
@@ -1297,20 +1334,25 @@ def amortization_schedule(
                 rente_y += interest
                 afdrag_y += principal
                 num_periods += 1
-            ydelse_y += bidrag_charge * Decimal(num_periods)
+            bidrag_y += bidrag_charge * Decimal(num_periods)
             # Sum remaining balances across all components (not just last)
             comp_end = min(end_idx, len(months)) - 1
             if comp_end >= 0:
                 restgaeld_y += months[comp_end][2]
 
+        ydelse_y += bidrag_y
+        deductible_y = rente_y + bidrag_y
+        rate_y = tax.average_rate(deductible_y)
         years.append(
             AmortizationYear(
                 year=year,
                 ydelse=ydelse_y,
+                ydelse_after_tax=ydelse_y - deductible_y * rate_y,
                 rente=rente_y,
+                bidrag=bidrag_y,
                 afdrag=afdrag_y,
                 restgaeld=restgaeld_y,
-                rente_after_tax=rente_y * (_ONE - input.tax_rate),
+                rente_after_tax=rente_y * (_ONE - rate_y),
             )
         )
 

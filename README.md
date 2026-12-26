@@ -15,7 +15,7 @@ Given a desired net cash amount (ønsket provenu) and a set of financing alterna
    - Remaining debt (restgæld)
    - Redemption payoff (indfrielse)
    - Periodeomkostning — total cost of borrowing over the period vs. paying cash
-5. **Tax deduction** — applies the marginal tax rate (default 33.6%) to the interest portion.
+5. **Tax deduction** — applies the tax rate (default 33.6%) to interest and bidrag. Above a yearly limit the rate is 8 percentage points lower, as in Danish tax law. `tax_deduction` sets the limit: `one_person` (50,000 kr., default), `couple` (100,000 kr.) or `flat` (no limit, for comparison with boligregner.dk).
 
 ## Architecture
 
@@ -64,6 +64,7 @@ custom = CalculatorInput(
     start_date=date(2026, 10, 4),
     horizon_years=5,
     tax_rate=Decimal("0.336"),
+    tax_deduction="couple",  # or "one_person" (default), "flat"
     alternatives=[
         FinancingAlternative(
             label="30 år F3, 30 år Banklån",
@@ -160,7 +161,7 @@ uv run pytest tests/ -v
 - **ÅOP**: Årlige omkostninger i procent — the effective annual cost rate including all fees.
 - **Periodeomkostning**: Total cost of borrowing over the horizon period (ydelse + indfrielse − provenu), after tax.
 - **Indfrielse**: Redemption payoff at the horizon date.
-- **Rentefradrag**: Tax deduction on interest payments (default 33.6% marginal tax rate).
+- **Rentefradrag**: Tax deduction on interest and bidrag (default 33.6%, and 8 percentage points less above a yearly limit).
 - **Friværdi**: Equity — property value minus remaining debt.
 - **Konvertering**: Replacing an existing fixed-rate loan with a new one at a different coupon rate.
 - **Omlægning**: Refinancing — replacing an existing loan with new alternatives.

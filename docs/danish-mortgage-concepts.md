@@ -1,7 +1,7 @@
 ---
 status: reference
 created_at: 2026-10-11
-last_updated: 2026-10-11
+last_updated: 2026-12-26
 ---
 
 # Danish Mortgage Concepts Guide
@@ -39,6 +39,24 @@ Loan costs vary between mortgage institutes and between customers. Average marke
 - **Tax rate**: a fixed 33.6% is used. The actual tax rate has been phased down, but offsetting rules mean the reduction does not fully apply.
 - **Interest and bidrag are tax-deductible**: paying 10,000 kr in interest and bidrag gives a tax reduction of ~33%, so the after-tax cost is ~6,700 kr.
 - **Stamp duty at redemption**: only the difference between new and old principal is taxed.
+
+### Tax value of interest and bidrag (rentefradrag)
+
+The assumptions above use one flat rate. Danish tax law has two:
+
+- Interest and running bidrag are deducted from capital income ([Den juridiske vejledning C.H.3.2.3.3](https://tax.dk/jv/ch/C_H_3_2_3_3.htm)).
+- Negative net capital income reduces municipal and church tax. The bottom-bracket tax counts only positive net capital income ([personskatteloven § 6](https://danskelove.dk/personskatteloven/6)).
+- The first 50,000 kr. of negative net capital income per person and year also gives an 8% tax reduction (nedslag). The limit is 100,000 kr. for a married couple that lives together ([personskatteloven § 11](https://danskelove.dk/personskatteloven/11), [Den juridiske vejledning C.A.11.2.5](https://tax.dk/jv/ca/C_A_11_2_5.htm)). The percentage and the limit are the same in [2026 and 2027](https://svmn.dk/tal-og-metode/satser/satser-og-beloebsgraenser-i-lovgivningen/personskatteloven).
+
+The rate above the limit is thus the municipal rate plus any church tax. The rate below it is 8 percentage points higher. With the [average rates for 2026](https://web.archive.org/web/2026/https://skm.dk/tal-og-metode/satser/statistik-i-kommunerne/kommuneskatter-gennemsnitsprocenter-2007-2026):
+
+| 2026 average | Above the limit | Up to the limit |
+|---|---|---|
+| Without church tax | 25.0% | 33.0% |
+| Municipal + church tax, average of all taxpayers | 25.7% | 33.7% |
+| Member of the national church | 25.9% | 33.9% |
+
+The municipal rate varies from 23.39% to 26.30%, so a household should use its own rate. The limit covers all net capital income of the household, so other interest expenses use part of it and interest income frees part of it.
 
 ### Key metrics
 

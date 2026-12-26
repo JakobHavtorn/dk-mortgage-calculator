@@ -50,6 +50,31 @@ LTV_BRACKETS: dict[Ejendomstype, Decimal] = {
     Ejendomstype.BUSINESS: Decimal("0.70"),
 }
 
+
+class TaxDeduction(str, Enum):
+    """How the tax value of interest + bidrag (rentefradrag) is computed.
+
+    Danish tax law gives a lower tax value above a yearly limit. FLAT ignores
+    the limit; use it only to compare with boligregner.dk.
+    """
+
+    ONE_PERSON = "one_person"
+    COUPLE = "couple"  # married and living together
+    FLAT = "flat"
+
+
+# Personskatteloven § 11, unchanged for 2026 and 2027: a nedslag of 8% on the
+# first 50,000 kr. of negative net capital income per person and year. See
+# docs/danish-mortgage-concepts.md for the sources.
+TAX_NEDSLAG = Decimal("0.08")
+TAX_NEDSLAG_LIMIT_PER_PERSON = Decimal(50000)
+
+TAX_NEDSLAG_LIMITS: dict[TaxDeduction, Decimal | None] = {
+    TaxDeduction.ONE_PERSON: TAX_NEDSLAG_LIMIT_PER_PERSON,
+    TaxDeduction.COUPLE: 2 * TAX_NEDSLAG_LIMIT_PER_PERSON,
+    TaxDeduction.FLAT: None,
+}
+
 # ─── Inputs ──────────────────────────────────────────────────────────
 
 
@@ -252,7 +277,15 @@ class CalculatorInput(BaseModel):
     )
     tax_rate: Decimal = Field(
         default=Decimal("0.336"),
-        description="Marginal skat (efter skat): 0.336 = 33,6% tax rate → interest deduction reduces cost by this fraction.",
+        description="Tax value of interest + bidrag (rentefradrag) up to the yearly "
+        "limit, as a fraction: 0.336 = 33,6%. See tax_deduction for the rest.",
+    )
+    tax_deduction: TaxDeduction = Field(
+        default=TaxDeduction.ONE_PERSON,
+        description="Yearly limit for tax_rate, for all loans of an alternative "
+        "together: 'one_person' = 50,000 kr., 'couple' (married) = 100,000 kr. of "
+        "interest + bidrag; the rest gets tax_rate minus 0.08. 'flat' = tax_rate "
+        "on every krone, as boligregner.dk appears to do.",
     )
     rate_shocks: list[Decimal] = Field(
         default_factory=lambda: [Decimal("-0.02"), Decimal(0), Decimal("+0.02")],
@@ -297,7 +330,7 @@ class LoanComponentResult(BaseModel):
     udstedelsesomkostning: Decimal
     kontant: Decimal  # actual cash received
     ydelse_before_tax: Decimal  # monthly payment incl. afdrag+rente+bidrag
-    ydelse_after_tax: Decimal
+    ydelse_after_tax: Decimal  # less this loan's share of the tax value
     aap_before_tax: Decimal  # ÅOP før skat (annual cost in percent)
     interest_only_years: int = 0  # Years of afdragsfrihed (0 = standard annuity)
     actual_maturity_years: Decimal | None = (
@@ -353,6 +386,7 @@ class CalculatorResult(BaseModel):
     start_date: date
     horizon_date: date
     tax_rate: Decimal
+    tax_deduction: TaxDeduction
     alternatives: list[AlternativeSummary]
     horizon_analyses: list[HorizonAnalysis]
 
@@ -362,10 +396,12 @@ class AmortizationYear(BaseModel):
 
     year: int  # 1-based year number
     ydelse: Decimal  # total payment this year (12 months)
+    ydelse_after_tax: Decimal  # ydelse less the tax value of rente + bidrag
     rente: Decimal  # interest portion (before tax)
+    bidrag: Decimal  # administration fee (before tax)
     afdrag: Decimal  # principal portion
     restgaeld: Decimal  # remaining debt at end of year
-    rente_after_tax: Decimal  # interest after tax deduction
+    rente_after_tax: Decimal  # interest less its share of the tax value
 
 
 class AmortizationSchedule(BaseModel):
