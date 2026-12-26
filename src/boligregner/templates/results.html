@@ -1433,22 +1433,22 @@ async function renderResults(result) {
   // horizon analysis
   const horizonYears = currentInput ? currentInput.horizon_years : 5;
   html += '<h2>Periodeomkostninger efter ' + horizonYears + ' år</h2>';
-  result.horizon_analyses.forEach((ha, i) => {
+  result.alternatives.forEach((alt, i) => {
     const color = ALT_COLORS[i % ALT_COLORS.length];
     html += '<div class="horizon-alt">';
-    html += '<div class="horizon-alt-title"><span class="dot dot-' + color + '"></span>' + escapeHtml(ha.alternative_label) + '</div>';
+    html += '<div class="horizon-alt-title"><span class="dot dot-' + color + '"></span>' + escapeHtml(alt.label) + '</div>';
     html += '<div class="card"><table><thead><tr>';
     html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
-    ha.scenarios.forEach((sc) => {
+    alt.scenarios.forEach((sc) => {
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.rente_and_bidrag_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.ydelse_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
       html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
       html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
@@ -1476,15 +1476,15 @@ function metaItem(label, value) {
 
 // ── Chart: Periodeomkostning grouped bar chart ──
 function renderPeriodeomkostningChart(result) {
-  const ha = result.horizon_analyses;
-  const nAlts = ha.length;
-  const nShocks = ha[0].scenarios.length;
+  const alts = result.alternatives;
+  const nAlts = alts.length;
+  const nShocks = alts[0].scenarios.length;
   const W = 760, H = 340, M = {top: 30, right: 20, bottom: 50, left: 70};
   const chartW = W - M.left - M.right;
   const chartH = H - M.top - M.bottom;
 
   let maxVal = 0, minVal = 0;
-  ha.forEach(a => a.scenarios.forEach(s => {
+  alts.forEach(a => a.scenarios.forEach(s => {
     const v = Number(s.periodeomkostning);
     if (v > maxVal) maxVal = v;
     if (v < minVal) minVal = v;
@@ -1510,9 +1510,9 @@ function renderPeriodeomkostningChart(result) {
 
   // Find cheapest periodeomkostning at the shock closest to 0% for Billigst annotation
   let zeroShockIdx = 0;
-  ha[0].scenarios.forEach((sc, j) => { if (Math.abs(Number(sc.rate_shock)) < Math.abs(Number(ha[0].scenarios[zeroShockIdx].rate_shock))) zeroShockIdx = j; });
+  alts[0].scenarios.forEach((sc, j) => { if (Math.abs(Number(sc.rate_shock)) < Math.abs(Number(alts[0].scenarios[zeroShockIdx].rate_shock))) zeroShockIdx = j; });
   let cheapestBarIdx = 0, cheapestBarVal = Infinity;
-  ha.forEach((alt, i) => {
+  alts.forEach((alt, i) => {
     const v = Number(alt.scenarios[zeroShockIdx].periodeomkostning);
     if (v < cheapestBarVal) { cheapestBarVal = v; cheapestBarIdx = i; }
   });
@@ -1526,14 +1526,14 @@ function renderPeriodeomkostningChart(result) {
     svg += '<line class="axis-line" x1="0" y1="' + y + '" x2="' + chartW + '" y2="' + y + '" stroke-dasharray="2,3" />';
     svg += '<text class="axis-text" x="-8" y="' + (y + 3) + '" text-anchor="end">' + Math.round(yVal / 1000) + 'k</text>';
   }
-  ha.forEach((alt, i) => {
+  alts.forEach((alt, i) => {
     alt.scenarios.forEach((sc, j) => {
       const v = Number(sc.periodeomkostning);
       const yTop = yScale(Math.max(v, 0));
       const barH = Math.abs(yScale(v) - yScale(0));
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
       svg += '<rect class="bar-' + ALT_COLORS[i % ALT_COLORS.length] + '" x="' + barX(i, j) + '" y="' + yTop + '" width="' + barW + '" height="' + barH + '" opacity="' + shockOpacity(j) + '" rx="1">';
-      svg += '<title>' + escapeHtml(alt.alternative_label + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.') + '</title>';
+      svg += '<title>' + escapeHtml(alt.label + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.') + '</title>';
       svg += '</rect>';
     });
     // Billigst annotation for cheapest 0% bar
@@ -1550,12 +1550,12 @@ function renderPeriodeomkostningChart(result) {
   svg += '</g></svg>';
 
   let legend = '<div class="chart-legend">';
-  ha.forEach((alt, i) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch dot-' + ALT_COLORS[i % ALT_COLORS.length] + '"></span>Alt ' + (i + 1) + ': ' + escapeHtml(alt.alternative_label) + '</div>';
+  alts.forEach((alt, i) => {
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch dot-' + ALT_COLORS[i % ALT_COLORS.length] + '"></span>Alt ' + (i + 1) + ': ' + escapeHtml(alt.label) + '</div>';
   });
   legend += '</div>';
   legend += '<div class="chart-legend" style="margin-top:4px">';
-  const shockLabels = ha[0].scenarios.map(sc => (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%');
+  const shockLabels = alts[0].scenarios.map(sc => (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%');
   shockLabels.forEach((label, j) => {
     legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:var(--legend-grey);opacity:' + shockOpacity(j) + '"></span>Renteændring ' + label + '</div>';
   });
@@ -1563,17 +1563,17 @@ function renderPeriodeomkostningChart(result) {
 
   // Break-even annotation: detect fixed-rate alternative by label, check if cheaper at max positive shock
   let maxShockIdx = 0;
-  ha[0].scenarios.forEach((sc, j) => { if (Number(sc.rate_shock) > Number(ha[0].scenarios[maxShockIdx].rate_shock)) maxShockIdx = j; });
+  alts[0].scenarios.forEach((sc, j) => { if (Number(sc.rate_shock) > Number(alts[0].scenarios[maxShockIdx].rate_shock)) maxShockIdx = j; });
   const maxShockLabel = shockLabels[maxShockIdx] || '+2%';
   let annotation = '';
-  const fixedIdx = ha.findIndex(a => /fast|fixed|obligation/i.test(a.alternative_label));
+  const fixedIdx = alts.findIndex(a => /fast|fixed|obligation/i.test(a.label));
   if (fixedIdx !== -1 && nAlts > 1) {
-    const fixedMax = Number(ha[fixedIdx].scenarios[maxShockIdx].periodeomkostning);
+    const fixedMax = Number(alts[fixedIdx].scenarios[maxShockIdx].periodeomkostning);
     for (let fi = 0; fi < nAlts; fi++) {
       if (fi === fixedIdx) continue;
-      const flexMax = Number(ha[fi].scenarios[maxShockIdx].periodeomkostning);
+      const flexMax = Number(alts[fi].scenarios[maxShockIdx].periodeomkostning);
       if (fixedMax < flexMax) {
-        annotation = '<div class="chart-annotation">Ved ' + maxShockLabel + ' rentestigning bliver det fastforrentede lån billigst — lavere periodeomkostning end ' + escapeHtml(ha[fi].alternative_label) + '.</div>';
+        annotation = '<div class="chart-annotation">Ved ' + maxShockLabel + ' rentestigning bliver det fastforrentede lån billigst — lavere periodeomkostning end ' + escapeHtml(alts[fi].label) + '.</div>';
         break;
       }
     }

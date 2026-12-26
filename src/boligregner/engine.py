@@ -9,7 +9,7 @@ Implementation:
   - ÅOP via IRR on the net cash-flow stream (Newton's method)
   - 5-year horizon: amortize N months, shock the rate, amortize remainder
   - bond payoff at horizon (indfrielseskurs × restgæld / 100)
-  - periodeomkostning = ydelse_total + indfrielse − provenu (after tax)
+  - periodeomkostning = ydelse_total_after_tax + indfrielse − provenu
   - tax deduction (rentefradrag) of interest + bidrag, see _TaxRule
 
 All monetary values are Decimal for reproducibility.
@@ -29,7 +29,6 @@ from .models import (
     AlternativeSummary,
     CalculatorInput,
     CalculatorResult,
-    HorizonAnalysis,
     LoanComponent,
     LoanComponentResult,
     LoanSpec,
@@ -1059,11 +1058,13 @@ def _horizon_scenarios(
         rows.append(
             ScenarioRow(
                 rate_shock=shock,
-                monthly_ydelse_start=ydelse_start_at,
-                monthly_ydelse_end=sum(_payments_after_tax(payments_slut, tax), _ZERO),
-                rente_total=rente_total,
+                monthly_ydelse_start_after_tax=ydelse_start_at,
+                monthly_ydelse_end_after_tax=sum(
+                    _payments_after_tax(payments_slut, tax), _ZERO
+                ),
+                rente_and_bidrag_total_after_tax=rente_total,
                 afdrag_total=afdrag_total,
-                ydelse_total=ydelse_total,
+                ydelse_total_after_tax=ydelse_total,
                 restgaeld=restgaeld_total,
                 indfrielseskurs=weighted_kurs
                 if weighted_kurs > _ZERO
@@ -1163,7 +1164,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
 
     tax = _TaxRule.from_input(input)
     alt_summaries: list[AlternativeSummary] = []
-    horizon_analyses: list[HorizonAnalysis] = []
     for alt in input.alternatives:
         comp_results: list[tuple[int, LoanSpec, LoanComponentResult]] = []
         ltv_shares = _ltv_shares(input, alt.components)
@@ -1239,21 +1239,13 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                 monthly_ydelse_after_tax=ydelse_es,
                 aap_before_tax=aap,
                 components=[r for _, r in comp_results],
-            )
-        )
-
-        # Horizon
-        scenarios = _horizon_scenarios(
-            comp_results,
-            horizon_years,
-            tax,
-            input.rate_shocks,
-            input.desired_provenu,
-        )
-        horizon_analyses.append(
-            HorizonAnalysis(
-                alternative_label=alt.label,
-                scenarios=scenarios,
+                scenarios=_horizon_scenarios(
+                    comp_results,
+                    horizon_years,
+                    tax,
+                    input.rate_shocks,
+                    input.desired_provenu,
+                ),
             )
         )
 
@@ -1265,7 +1257,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         tax_rate=input.tax_rate,
         tax_deduction=input.tax_deduction,
         alternatives=alt_summaries,
-        horizon_analyses=horizon_analyses,
     )
 
 

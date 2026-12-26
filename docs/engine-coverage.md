@@ -84,7 +84,7 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 - The limit applies to the interest + bidrag of all loans in an alternative together.
 - Each loan gets a share of the tax value in proportion to its interest + bidrag, so the loans add up to the alternative.
 - A year is 12 months from the start date, not a calendar year.
-- `monthly_ydelse_after_tax`, `monthly_ydelse_start` and `monthly_ydelse_end` are per month. They test 12 × the interest + bidrag in them against the limit.
+- `monthly_ydelse_after_tax`, `monthly_ydelse_start_after_tax` and `monthly_ydelse_end_after_tax` are per month. They test 12 × the interest + bidrag in them against the limit.
 - The engine knows no other capital income. If other loans use part of the limit, the result is too optimistic.
 - With a limit, after-tax results are not proportional to the loan amount.
 

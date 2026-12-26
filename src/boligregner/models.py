@@ -7,8 +7,8 @@ These mirror the table structure on boligregner.dk/resultater/beregning:
 Period of a ydelse: fixed_monthly_ydelse and monthly_ydelse_* are kr./md,
 whatever the loan's payments_per_year, so loans can be added and compared.
 terminsydelse is what the borrower pays each time. A loan that pays 30,000 kr.
-each quarter has terminsydelse 30,000 and a monthly ydelse of 10,000. Fields that
-end in _total cover the horizon period, and an AmortizationYear covers one year.
+each quarter has terminsydelse 30,000 and a monthly ydelse of 10,000. Fields
+with _total cover the horizon period, and an AmortizationYear covers one year.
 """
 
 from __future__ import annotations
@@ -355,8 +355,23 @@ class LoanComponentResult(BaseModel):
     )
 
 
+class ScenarioRow(BaseModel):
+    """One row in the horizon (periodeomkostning) table for a given rate shock."""
+
+    rate_shock: Decimal  # the shock applied, e.g. -0.02
+    monthly_ydelse_start_after_tax: Decimal  # kr./md at period start
+    monthly_ydelse_end_after_tax: Decimal  # kr./md at horizon (after shock)
+    rente_and_bidrag_total_after_tax: Decimal
+    afdrag_total: Decimal  # total principal paid over period
+    ydelse_total_after_tax: Decimal  # rente and bidrag + afdrag
+    restgaeld: Decimal  # remaining debt at horizon
+    indfrielseskurs: Decimal  # at the horizon, weighted average of the loans
+    indfrielse: Decimal  # total payoff amount incl. costs at horizon
+    periodeomkostning: Decimal  # ydelse_total_after_tax + indfrielse − provenu
+
+
 class AlternativeSummary(BaseModel):
-    """One row in the top comparison table."""
+    """One financing alternative: the sum of its loans, and its horizon analysis."""
 
     label: str
     total_hovedstol: Decimal
@@ -368,28 +383,7 @@ class AlternativeSummary(BaseModel):
     monthly_ydelse_after_tax: Decimal  # kr./md, sum of all components
     aap_before_tax: Decimal  # blended ÅOP
     components: list[LoanComponentResult]
-
-
-class ScenarioRow(BaseModel):
-    """One row in the horizon (periodeomkostning) table for a given rate shock."""
-
-    rate_shock: Decimal  # the shock applied, e.g. -0.02
-    monthly_ydelse_start: Decimal  # kr./md after tax at period start
-    monthly_ydelse_end: Decimal  # kr./md after tax at horizon (after shock)
-    rente_total: Decimal  # total interest+bidrag over period, after tax
-    afdrag_total: Decimal  # total principal paid over period
-    ydelse_total: Decimal  # rente_total + afdrag_total
-    restgaeld: Decimal  # remaining debt at horizon
-    indfrielseskurs: Decimal  # at the horizon, weighted average of the loans
-    indfrielse: Decimal  # total payoff amount incl. costs at horizon
-    periodeomkostning: Decimal  # ydelse_total + indfrielse − provenu (after tax)
-
-
-class HorizonAnalysis(BaseModel):
-    """5-year horizon analysis for one alternative."""
-
-    alternative_label: str
-    scenarios: list[ScenarioRow]
+    scenarios: list[ScenarioRow]  # horizon analysis, one row per rate shock
 
 
 class CalculatorResult(BaseModel):
@@ -402,7 +396,6 @@ class CalculatorResult(BaseModel):
     tax_rate: Decimal
     tax_deduction: TaxDeduction
     alternatives: list[AlternativeSummary]
-    horizon_analyses: list[HorizonAnalysis]
 
 
 class AmortizationYear(BaseModel):
