@@ -714,6 +714,11 @@ window.addEventListener('hashchange', () => location.reload());
 function calculationFragment(input) {
   return '#' + new URLSearchParams({beregning: JSON.stringify(input)});
 }
+/** Return the request body for the API: the CalculatorInput without the fields that only the form uses. */
+function requestBody(input) {
+  const {_property_value, _savings, ...calculatorInput} = input;
+  return JSON.stringify(calculatorInput);
+}
 
 // ── Theme ──
 function initTheme() {
@@ -1000,7 +1005,6 @@ function syncBlockFormToAltData(block) {
       const marginEl = block.querySelector('.comp-margin');
       if (refRateEl) realkredit.reference_rate = String(Number(refRateEl.value) / 100);
       if (marginEl) realkredit.margin = String(Number(marginEl.value) / 100);
-      realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
     } else {
       const rateEl = block.querySelector('.comp-rate');
       if (rateEl) realkredit.rate = String(Number(rateEl.value) / 100);
@@ -1055,9 +1059,10 @@ function onLoanTypeChange(select) {
     if (REF_TYPES.includes(newType)) {
       if (!realkredit.reference_rate) realkredit.reference_rate = '0.0315';
       if (!realkredit.margin) realkredit.margin = '0.0025';
-      realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
+      realkredit.rate = null;
       realkredit.kurs = '100';
     } else {
+      if (realkredit.reference_rate) realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
       realkredit.reference_rate = null;
       realkredit.margin = null;
       if (realkredit.rate === '0' || !realkredit.rate) realkredit.rate = '0.035';
@@ -1223,7 +1228,7 @@ function gatherFormInput() {
         const margin = block.querySelector('.comp-margin');
         realkredit.reference_rate = refRate ? String(Number(refRate.value) / 100) : '0';
         realkredit.margin = margin ? String(Number(margin.value) / 100) : '0';
-        realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
+        realkredit.rate = null;
       } else {
         const rateEl = block.querySelector('.comp-rate');
         if (rateEl) realkredit.rate = String(Number(rateEl.value) / 100);
@@ -1267,7 +1272,7 @@ function gatherFormInput() {
     bankShare = Math.max(0, Math.min(1, bankShare));
 
     // If property value is set, derive bank share from 80% realkredit rule
-    if (pv && pv > 0) {
+    if (bank && pv && pv > 0) {
       const derived = deriveBankShare(pv, savings, Number(input.desired_provenu));
       if (derived !== null) bankShare = derived;
     }
@@ -1310,7 +1315,7 @@ async function recalculate() {
     const resp = await fetch('/api/calculate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(input),
+      body: requestBody(input),
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
@@ -1600,7 +1605,7 @@ async function renderBalanceChart(result) {
         fetch('/api/amortization/' + i, {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(currentInput),
+          body: requestBody(currentInput),
         }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       )
     );

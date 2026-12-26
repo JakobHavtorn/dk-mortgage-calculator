@@ -82,6 +82,12 @@ TAX_NEDSLAG_LIMITS: dict[TaxDeduction, Decimal | None] = {
     TaxDeduction.FLAT: None,
 }
 
+# Loans whose rate is a market reference rate plus a fixed margin.
+REFERENCE_RATE_TYPES = frozenset({LoanType.CITA, LoanType.CIBOR, LoanType.DESTR})
+
+# Shares can come from binary floats, so their sum can miss 1 by a rounding error.
+PROVENU_SHARE_TOLERANCE = Decimal("1e-9")
+
 # A T-lån runs at most 30 years, plus the part-period before the first regular
 # payment. boligregner.dk includes that part-period: 30 years there is up to 31.
 T_LOAN_MAX_MATURITY_YEARS = 31
@@ -89,29 +95,36 @@ T_LOAN_MAX_MATURITY_YEARS = 31
 # ─── Inputs ──────────────────────────────────────────────────────────
 
 
-class LoanSpec(BaseModel):
+class _StrictInput(BaseModel):
+    """Base of the input models. Unknown fields are an error.
+
+    Most fields have a default, so a misspelled name would otherwise give a
+    wrong result without a warning.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class LoanSpec(_StrictInput):
     """Specification for one loan component within a financing alternative.
 
     For a realkredit obligation: set coupon_rate (e.g. 0.04 for a 4% obligation)
     and kurs (the current price of the obligation, e.g. 94.52).
     For a flexlån (F1/F3/F5): set rate directly; kurs is 100.00 (par).
 
+    For CITA/CIBOR/DESTR: set reference_rate and margin instead of rate.
+
     hovedstol is derived from provenu by the engine — left as None here.
-
-    Unknown fields are an error: most fields have a default, so a misspelled
-    name would otherwise give a wrong result without a warning.
     """
-
-    model_config = ConfigDict(extra="forbid")
 
     component: LoanComponent
     loan_type: LoanType
-    rate: Decimal = Field(
-        ...,
+    rate: Decimal | None = Field(
+        default=None,
         description="Nominal annual interest rate as a fraction: 0.04 = 4%. "
         "For FIXED and F1/F3/F5/T loans this is the coupon/nominal rate. "
-        "For CITA/CIBOR/DESTR this is auto-computed as reference_rate + margin "
-        "and must not be set manually.",
+        "Required for these loans; forbidden for CITA/CIBOR/DESTR, which have "
+        "reference_rate and margin instead.",
     )
     kurs: Decimal = Field(
         default=Decimal(100),
@@ -130,8 +143,8 @@ class LoanSpec(BaseModel):
     udstedelsesomkostninger_kr: Decimal | None = Field(
         default=None,
         description="Udstedelsesomkostninger as a fixed kr. amount. "
-        "When set, overrides udstedelsesomkostninger_pct; the engine converts it to an "
-        "effective percentage for hovedstol derivation.",
+        "Mutually exclusive with udstedelsesomkostninger_pct; the engine converts it "
+        "to an effective percentage for hovedstol derivation.",
     )
     indfrielseskurs: Decimal = Field(
         default=Decimal(100),
@@ -140,7 +153,7 @@ class LoanSpec(BaseModel):
     provenu_share: Decimal = Field(
         default=Decimal(1),
         description="Fraction of desired_provenu this component funds. "
-        "Components in one alternative should sum to 1.0. Default 1.0 = sole component.",
+        "Components in one alternative must sum to 1.0. Default 1.0 = sole component.",
     )
     bidragssats: Decimal = Field(
         default=Decimal(0),
@@ -202,8 +215,8 @@ class LoanSpec(BaseModel):
 
     @field_validator("rate")
     @classmethod
-    def rate_non_negative(cls, v: Decimal) -> Decimal:
-        if v < 0:
+    def rate_non_negative(cls, v: Decimal | None) -> Decimal | None:
+        if v is not None and v < 0:
             raise ValueError("rate must be >= 0")
         return v
 
@@ -246,26 +259,41 @@ class LoanSpec(BaseModel):
             raise ValueError(
                 f"maturity_years of a T-lån must be at most {T_LOAN_MAX_MATURITY_YEARS}"
             )
-        # CITA/CIBOR/DESTR: reference_rate and margin required; rate is derived
-        ref_types = (LoanType.CITA, LoanType.CIBOR, LoanType.DESTR)
-        if self.loan_type in ref_types:
+        if self.udstedelsesomkostninger_kr is not None and (
+            self.udstedelsesomkostninger_pct != 0
+        ):
+            raise ValueError(
+                "set udstedelsesomkostninger_pct or udstedelsesomkostninger_kr, not both"
+            )
+        # A loan has either rate, or reference_rate and margin
+        name = self.loan_type.value.upper()
+        if self.loan_type in REFERENCE_RATE_TYPES:
             if self.reference_rate is None:
-                raise ValueError(
-                    f"{self.loan_type.value.upper()} requires reference_rate"
-                )
+                raise ValueError(f"{name} requires reference_rate")
             if self.margin is None:
-                raise ValueError(f"{self.loan_type.value.upper()} requires margin")
-            # Auto-compute rate from reference + margin to prevent divergence
-            self.rate = self.reference_rate + self.margin
+                raise ValueError(f"{name} requires margin")
+            if self.rate is not None:
+                raise ValueError(
+                    f"rate is not for {name}: set reference_rate and margin"
+                )
         else:
+            if self.rate is None:
+                raise ValueError(f"{name} requires rate")
             if self.reference_rate is not None:
                 raise ValueError("reference_rate is only for CITA/CIBOR/DESTR")
             if self.margin is not None:
                 raise ValueError("margin is only for CITA/CIBOR/DESTR")
         return self
 
+    @property
+    def nominal_rate(self) -> Decimal:
+        """Nominal annual rate without bidrag: rate, or reference_rate + margin."""
+        if self.loan_type in REFERENCE_RATE_TYPES:
+            return self.reference_rate + self.margin
+        return self.rate
 
-class FinancingAlternative(BaseModel):
+
+class FinancingAlternative(_StrictInput):
     """One financing proposal: typically a realkredit loan + a bank loan."""
 
     label: str = Field(
@@ -284,8 +312,18 @@ class FinancingAlternative(BaseModel):
             )
         return comps
 
+    @field_validator("components")
+    @classmethod
+    def provenu_shares_sum_to_one(cls, comps: list[LoanSpec]) -> list[LoanSpec]:
+        total = sum(c.provenu_share for c in comps)
+        if abs(total - 1) > PROVENU_SHARE_TOLERANCE:
+            raise ValueError(
+                f"provenu_share of the components must sum to 1, not {total}"
+            )
+        return comps
 
-class CalculatorInput(BaseModel):
+
+class CalculatorInput(_StrictInput):
     """Top-level input to calculate()."""
 
     desired_provenu: Decimal = Field(
