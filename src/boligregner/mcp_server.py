@@ -356,7 +356,9 @@ def calculate_mortgage(
         alternative has totals, its loans (``components``) and its horizon analysis
         (``scenarios``, one row per rate shock). ``monthly_ydelse_*`` are kr. per month,
         also for loans that pay quarterly. ``terminsydelse`` on each loan is
-        the amount per payment, ``payments_per_year`` times a year.
+        the amount per payment, ``payments_per_year`` times a year. Both are the
+        first payment. For a loan with afdragsfrihed,
+        ``monthly_ydelse_with_afdrag_before_tax`` is the amount once afdrag starts.
     """
     # Validate the flat arguments through the Pydantic input model, which also
     # normalises aliases and applies range checks before we touch the engine.

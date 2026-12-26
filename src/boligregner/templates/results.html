@@ -202,7 +202,7 @@ tr.alt-row a:hover, tr.alt-row a:focus-visible { text-decoration: underline; }
 tr.alt-row:hover { background: var(--row-hover); }
 tr.alt-row.cheapest:hover { background: var(--cheapest-hover); }
 
-/* Billigst badge */
+/* Laveste ydelse badge */
 .badge {
   display: inline-block;
   font-size: 10px;
@@ -1393,7 +1393,7 @@ async function renderResults(result) {
     const color = ALT_COLORS[i % ALT_COLORS.length];
     const isCheapestYdelse = i === cheapestYdelseIdx;
     let label = '<span class="dot dot-' + color + '"></span><a href="/resultater/alternativ/' + i + escapeHtml(fragment) + '">' + escapeHtml(alt.label) + '</a>';
-    if (isCheapestYdelse) label += '<span class="badge">Billigst</span>';
+    if (isCheapestYdelse) label += '<span class="badge">Laveste ydelse</span>';
     html += '<tr class="' + (isCheapestYdelse ? 'cheapest' : '') + ' alt-row" onclick="if (!event.target.closest(\'a\')) this.querySelector(\'a\').click()">';
     html += '<td>' + label + '</td>';
     html += '<td class="num" data-key="hovedstol_' + i + '" data-value="' + Number(alt.total_hovedstol) + '">' + fmtDKK(alt.total_hovedstol) + '</td>';
@@ -1429,6 +1429,9 @@ async function renderResults(result) {
   if (alts.some(a => a.components.some(c => c.payments_per_year !== 12))) {
     html += '<p class="tax-note">Ydelsen er omregnet til kr. pr. måned. Klik på et alternativ for at se terminsydelsen: det beløb, du betaler hver gang.</p>';
   }
+  alts.forEach(alt => alt.components.filter(c => c.monthly_ydelse_with_afdrag_before_tax !== null).forEach(c => {
+    html += '<p class="tax-note">' + escapeHtml(alt.label + ' er afdragsfrit i ' + c.interest_only_years + ' år. Lånets ydelse f.s. stiger fra ' + fmtDKK(c.monthly_ydelse_before_tax) + ' til ' + fmtDKK(c.monthly_ydelse_with_afdrag_before_tax) + ' kr./md, når afdrag begynder i år ' + (c.interest_only_years + 1) + ' (med dagens rente).') + '</p>';
+  }));
 
   // horizon analysis
   const horizonYears = currentInput ? currentInput.horizon_years : 5;

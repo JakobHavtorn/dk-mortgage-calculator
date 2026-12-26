@@ -740,6 +740,7 @@ def _compute_component(
     aap_rate_path = _rate_path_compounded(spec, n, ppy)
 
     actual_maturity_years: Decimal | None = None
+    payment_with_afdrag: Decimal | None = None
 
     fixed_payment = _fixed_payment(spec)
     if fixed_payment is not None:
@@ -758,8 +759,8 @@ def _compute_component(
             bidragssats=spec.bidragssats,
         )
     elif io_months > 0:
-        amort_months = n - io_months
-        payment = _annuity_payment(hovedstol, r, amort_months)
+        payment = hovedstol * r
+        payment_with_afdrag = _annuity_payment(hovedstol, r, n - io_months)
         aap = _aap(
             hovedstol,
             aap_rate_path,
@@ -798,6 +799,11 @@ def _compute_component(
         terminsydelse=terminsydelse,
         monthly_ydelse_before_tax=ydelse_bs,
         monthly_ydelse_after_tax=ydelse_es,
+        monthly_ydelse_with_afdrag_before_tax=(
+            _per_month(payment_with_afdrag + bidrag_charge, ppy)
+            if payment_with_afdrag is not None
+            else None
+        ),
         aap_before_tax=aap,
         interest_only_years=spec.interest_only_years,
         actual_maturity_years=actual_maturity_years,

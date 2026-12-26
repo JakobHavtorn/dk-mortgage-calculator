@@ -46,7 +46,7 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 ### Afdragsfrihed
 
-**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `monthly_ydelse_before_tax` reports the post-IO annuity payment. Available on all loan types — a cross-cutting feature, not a loan type.
+**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `terminsydelse` and `monthly_ydelse_*` are the first payment, without afdrag; `monthly_ydelse_with_afdrag_before_tax` on the loan is the annuity payment after the IO period. Available on all loan types — a cross-cutting feature, not a loan type.
 
 ## Key constraints
 

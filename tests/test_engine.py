@@ -283,18 +283,28 @@ class TestAfdragsfrihed:
         # After interest-only, afdrag > 0
         assert sched.years[5].afdrag > Decimal(0)
 
-    def test_annuity_after_interest_only(self):
-        """After interest-only period, the annuity payment is computed over 25yr (not 30yr)
-        → higher payment than a standard 30yr loan."""
-        io_input = _make_single_alt(interest_only_years=5)
-        std_input = _make_single_alt(interest_only_years=0)
-        io_result = calculate(io_input)
-        std_result = calculate(std_input)
-        io_ydelse = io_result.alternatives[0].monthly_ydelse_before_tax
-        std_ydelse = std_result.alternatives[0].monthly_ydelse_before_tax
-        assert io_ydelse > std_ydelse, (
-            f"IO ydelse {io_ydelse} should be > std {std_ydelse}"
-        )
+    @pytest.mark.parametrize("ppy", [4, 12])
+    def test_ydelse_is_the_first_payment(self, ppy):
+        """The ydelse has no afdrag at first; the later annuity runs over 25 years."""
+        inp = _make_single_alt(interest_only_years=5)
+        inp.alternatives[0].components[0].payments_per_year = ppy
+        result = calculate(inp)
+        alt = result.alternatives[0]
+        loan = alt.components[0]
+        years = amortization_schedule(inp, 0).years
+
+        interest_and_bidrag = alt.total_hovedstol * Decimal("0.041") / 12
+        assert round(alt.monthly_ydelse_before_tax, 6) == round(interest_and_bidrag, 6)
+        assert round(loan.terminsydelse * ppy, 6) == round(years[0].ydelse, 6)
+        later = loan.monthly_ydelse_with_afdrag_before_tax
+        assert round(later * 12, 6) == round(years[5].ydelse, 6)
+
+        row = _horizon_row(result, 0, Decimal(0))
+        assert row.monthly_ydelse_start_after_tax == alt.monthly_ydelse_after_tax
+
+    def test_no_later_ydelse_without_interest_only(self):
+        alt = calculate(_make_single_alt()).alternatives[0]
+        assert alt.components[0].monthly_ydelse_with_afdrag_before_tax is None
 
     def test_aap_higher_with_afdragsfrihed(self):
         """ÅOP differs from standard because the interest-only period changes the
@@ -3270,6 +3280,23 @@ class TestReferenceComparison:
                 f"{ref_case['id']} shock={shock}: indfrielseskurs {actual} "
                 f"should be within {tol:.0f}pp of {expected}"
             )
+
+    # ── First ydelse with afdragsfrihed ────────────────────────────
+
+    @pytest.mark.parametrize(
+        "ref_case",
+        [
+            pytest.param(case, id=case["id"])
+            for case in REFERENCE_CASES
+            if case["input"].alternatives[0].components[0].interest_only_years
+        ],
+    )
+    def test_interest_only_ydelse(self, ref_case):
+        """The 5-year ydelse on boligregner.dk has no afdrag: 60 equal months."""
+        alt = calculate(ref_case["input"]).alternatives[0]
+        expected = ref_case["expected"]["horizon_0pct"]["ydelse"] / 60
+        deviation = abs(alt.monthly_ydelse_after_tax - expected) / expected
+        assert deviation < Decimal("0.025")
 
     # ── Horizon 0% shock: monthly_ydelse_start_after_tax ──────────────────────────
 
