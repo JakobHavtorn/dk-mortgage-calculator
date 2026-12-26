@@ -218,7 +218,7 @@ td.num { font-variant-numeric: tabular-nums; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Amortization schedule table — compact */
+/* Yearly table — compact */
 .sched-table table { font-size: 12px; }
 .sched-table th, .sched-table td { padding: 6px 12px; }
 .sched-wrap {
@@ -335,6 +335,7 @@ const ALT_INDEX = {{ alt_index }};
 const ALT_COLORS = ['navy', 'cyan', 'lime', 'amber', 'purple'];
 
 let currentInput = null;
+let displayedYears = [];
 
 function escapeHtml(s) {
   const div = document.createElement('div');
@@ -408,15 +409,7 @@ async function loadData() {
     if (linkedInput) document.getElementById('back-link').hash = location.hash;
     if (!calcResult.alternatives[ALT_INDEX]) throw new Error('Alternativ ' + ALT_INDEX + ' findes ikke i beregningen.');
 
-    const amortResp = await fetch('/api/amortization/' + ALT_INDEX, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: requestBody(currentInput),
-    });
-    if (!amortResp.ok) throw new Error(await apiErrorMessage(amortResp));
-    const amortSchedule = await amortResp.json();
-
-    renderPage(calcResult, amortSchedule);
+    renderPage(calcResult);
   } catch (e) {
     showError(e.message);
   }
@@ -441,7 +434,7 @@ function loanPaymentRows(loan) {
   return html;
 }
 
-function renderPage(result, sched) {
+function renderPage(result) {
   const alt = result.alternatives[ALT_INDEX];
   const color = ALT_COLORS[ALT_INDEX % ALT_COLORS.length];
 
@@ -495,21 +488,21 @@ function renderPage(result, sched) {
   html += '<div class="sched-wrap sched-table"><table><thead><tr>';
   html += '<th>År</th><th>Restgæld</th><th>Afdrag</th><th>Rente</th><th>Ydelse</th><th>Ydelse e.s.</th>';
   html += '</tr></thead><tbody>';
-  sched.years.forEach(y => {
+  alt.years.forEach(y => {
     html += '<tr>';
     html += '<td>' + y.year + '</td>';
     html += '<td class="num">' + fmtDKK(y.restgaeld) + '</td>';
     html += '<td class="num">' + fmtDKK(y.afdrag) + '</td>';
-    html += '<td class="num">' + fmtDKK(y.rente) + '</td>';
-    html += '<td class="num">' + fmtDKK(y.ydelse) + '</td>';
+    html += '<td class="num">' + fmtDKK(y.rente_before_tax) + '</td>';
+    html += '<td class="num">' + fmtDKK(y.ydelse_before_tax) + '</td>';
     html += '<td class="num">' + fmtDKK(y.ydelse_after_tax) + '</td>';
     html += '</tr>';
   });
   html += '</tbody></table></div>';
 
   document.getElementById('content').innerHTML = html;
-  // Store schedule for CSV export
-  window._amortSchedule = sched;
+  // Used by the CSV export
+  displayedYears = alt.years;
 }
 
 function row(label, value) {
@@ -517,15 +510,13 @@ function row(label, value) {
 }
 
 function exportCSV() {
-  const sched = window._amortSchedule;
-  if (!sched) return;
   const headers = ['År', 'Restgæld', 'Afdrag', 'Rente', 'Ydelse', 'Ydelse efter skat'];
-  const rows = sched.years.map(y => [
+  const rows = displayedYears.map(y => [
     y.year,
     Number(y.restgaeld).toLocaleString('da-DK'),
     Number(y.afdrag).toLocaleString('da-DK'),
-    Number(y.rente).toLocaleString('da-DK'),
-    Number(y.ydelse).toLocaleString('da-DK'),
+    Number(y.rente_before_tax).toLocaleString('da-DK'),
+    Number(y.ydelse_before_tax).toLocaleString('da-DK'),
     Number(y.ydelse_after_tax).toLocaleString('da-DK'),
   ].join(';'));
   const csv = headers.join(';') + '\n' + rows.join('\n');

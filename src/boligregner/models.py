@@ -456,8 +456,22 @@ class ScenarioRow(BaseModel):
     periodeomkostning: Decimal  # ydelse_total_after_tax + indfrielse − provenu
 
 
+class AmortizationYear(BaseModel):
+    """One year of an alternative (afdragstabel): the sum of its loans, in kr. per year."""
+
+    year: int  # 1-based year number
+    ydelse_before_tax: Decimal  # rente + bidrag + afdrag
+    ydelse_after_tax: Decimal
+    rente_before_tax: Decimal
+    rente_after_tax: Decimal
+    bidrag_before_tax: Decimal
+    bidrag_after_tax: Decimal
+    afdrag: Decimal
+    restgaeld: Decimal  # remaining debt at the end of the year
+
+
 class AlternativeSummary(BaseModel):
-    """One financing alternative: the sum of its loans, and its horizon analysis."""
+    """One financing alternative: the sum of its loans, its horizon analysis and its years."""
 
     label: str
     total_hovedstol: Decimal
@@ -470,6 +484,7 @@ class AlternativeSummary(BaseModel):
     aap_before_tax: Decimal  # blended ÅOP
     components: list[LoanComponentResult]
     scenarios: list[ScenarioRow]  # horizon analysis, one row per rate shock
+    years: list[AmortizationYear]  # the full term at today's rate
 
 
 class CalculatorResult(BaseModel):
@@ -482,23 +497,3 @@ class CalculatorResult(BaseModel):
     tax_rate: Decimal
     tax_deduction: TaxDeduction
     alternatives: list[AlternativeSummary]
-
-
-class AmortizationYear(BaseModel):
-    """One year of an amortization schedule (afdragstabel)."""
-
-    year: int  # 1-based year number
-    ydelse: Decimal  # total payment this year (12 months)
-    ydelse_after_tax: Decimal  # ydelse less the tax value of rente + bidrag
-    rente: Decimal  # interest portion (before tax)
-    bidrag: Decimal  # administration fee (before tax)
-    afdrag: Decimal  # principal portion
-    restgaeld: Decimal  # remaining debt at end of year
-    rente_after_tax: Decimal  # interest less its share of the tax value
-
-
-class AmortizationSchedule(BaseModel):
-    """Full year-by-year amortization schedule for one alternative."""
-
-    alternative_label: str
-    years: list[AmortizationYear]

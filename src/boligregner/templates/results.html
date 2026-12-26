@@ -1490,7 +1490,7 @@ async function renderResults(result) {
   html += renderPeriodeomkostningChart(result);
 
   // Balance-over-time line chart
-  html += await renderBalanceChart(result);
+  html += renderBalanceChart(result);
 
 
   document.getElementById('results').innerHTML = html;
@@ -1610,37 +1610,22 @@ function renderPeriodeomkostningChart(result) {
 }
 
 // ── Chart: Balance-over-time line chart ──
-async function renderBalanceChart(result) {
-  let schedules = [];
-  try {
-    const responses = await Promise.all(
-      result.alternatives.map((_, i) =>
-        fetch('/api/amortization/' + i, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: requestBody(currentInput),
-        }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      )
-    );
-    schedules = responses;
-  } catch (e) {
-    return '<div class="chart-card"><h3>Restgæld over tid</h3><div class="error" style="display:block">Kunne ikke hente amortiseringsplaner: ' + escapeHtml(e.message) + '</div></div>';
-  }
-
+function renderBalanceChart(result) {
+  const alts = result.alternatives;
   const W = 760, H = 340, M = {top: 20, right: 20, bottom: 50, left: 70};
   const chartW = W - M.left - M.right;
   const chartH = H - M.top - M.bottom;
 
   // Gather all restgaeld values to find max
   let maxBal = 0;
-  schedules.forEach(sched => {
-    sched.years.forEach(y => {
+  alts.forEach(alt => {
+    alt.years.forEach(y => {
       const v = Number(y.restgaeld);
       if (v > maxBal) maxBal = v;
     });
   });
 
-  const xMax = 30;
+  const xMax = Math.max(30, ...alts.map(alt => alt.years.length));
   const yMaxRounded = Math.ceil(maxBal / 100000) * 100000;
 
   function xScale(year) { return ((year - 1) / (xMax - 1)) * chartW; }
@@ -1668,12 +1653,12 @@ async function renderBalanceChart(result) {
   }
 
   // Lines and area fills for each alternative
-  schedules.forEach((sched, i) => {
-    const color = CHART_COLORS_HEX[i];
+  alts.forEach((alt, i) => {
+    const color = CHART_COLORS_HEX[i % CHART_COLORS_HEX.length];
     const colorClass = ALT_COLORS[i % ALT_COLORS.length];
 
     // Build path points
-    const points = sched.years.map(y => ({
+    const points = alt.years.map(y => ({
       x: xScale(y.year),
       y: yScale(Number(y.restgaeld))
     }));
@@ -1690,7 +1675,7 @@ async function renderBalanceChart(result) {
       linePath += ' L' + points[p].x + ',' + points[p].y;
     }
     svg += '<path d="' + linePath + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />';
-    svg += '<title>' + escapeHtml(sched.alternative_label) + '</title>';
+    svg += '<title>' + escapeHtml(alt.label) + '</title>';
 
     // End point dot
     const last = points[points.length - 1];
@@ -1706,8 +1691,8 @@ async function renderBalanceChart(result) {
 
   // Legend
   let legend = '<div class="chart-legend">';
-  schedules.forEach((sched, i) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + CHART_COLORS_HEX[i] + '"></span>' + escapeHtml(sched.alternative_label) + '</div>';
+  alts.forEach((alt, i) => {
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + CHART_COLORS_HEX[i % CHART_COLORS_HEX.length] + '"></span>' + escapeHtml(alt.label) + '</div>';
   });
   legend += '</div>';
 

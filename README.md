@@ -110,10 +110,9 @@ Then open `http://127.0.0.1:8000/` or `http://127.0.0.1:8000/resultater/beregnin
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/calculate` | Accepts a `CalculatorInput` JSON body, returns `CalculatorResult` JSON |
+| `POST` | `/api/calculate` | Accepts a `CalculatorInput` JSON body, returns `CalculatorResult` JSON, with a yearly table for each alternative |
 | `GET` | `/api/presets` | Returns all available presets |
 | `GET` | `/api/presets/{name}` | Returns a named preset as `CalculatorInput` JSON |
-| `POST` | `/api/amortization/{alt_index}` | Returns yearly amortization schedule for alternative at index |
 
 Example:
 ```bash
@@ -130,7 +129,7 @@ The calculator is also exposed as an MCP (Model Context Protocol) tool for AI ag
 uv run python -m boligregner.mcp_cli
 ```
 
-This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Agents can use it to compute mortgage comparisons programmatically.
+This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Set `include_years` to get the yearly table. Agents can use it to compute mortgage comparisons programmatically.
 
 ### Running tests
 

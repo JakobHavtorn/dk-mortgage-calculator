@@ -39,6 +39,7 @@ def calculate_mortgage(
     ejendomsvaerdi: float | None = None,
     ejendomstype: str | None = None,
     tax_deduction: TaxDeduction | None = None,
+    include_years: bool = False,
 ) -> dict[str, Any]:
     """Calculate Danish mortgage financing alternatives with 5-year horizon
     analysis. Returns comparison table and periodeomkostninger for -2%/0%/+2%
@@ -80,11 +81,15 @@ def calculate_mortgage(
         Yearly limit for ``tax_rate``: ``"one_person"`` (50,000 kr. of interest
         + bidrag, default), ``"couple"`` (100,000 kr.) or ``"flat"`` (no limit,
         as boligregner.dk appears to do). The rest gets ``tax_rate`` minus 0.08.
+    include_years:
+        True adds ``years`` to each alternative: rente, bidrag, afdrag, ydelse and
+        restgæld for each year of the full term. It makes the result about 4 times
+        as long.
 
     Returns
     -------
     dict
-        The full calculation result: ``desired_provenu``, ``start_date``,
+        The calculation result: ``desired_provenu``, ``start_date``,
         ``horizon_date``, ``tax_rate``, ``tax_deduction``, ``alternatives``. Each
         alternative has totals, its loans (``components``) and its horizon analysis
         (``scenarios``, one row per rate shock). ``monthly_ydelse_*`` are kr. per month,
@@ -117,7 +122,8 @@ def calculate_mortgage(
     except ValueError as exc:
         # Pydantic's ValidationError is a ValueError. Give the agent a readable message.
         raise ToolError(str(exc)) from exc
-    return result.model_dump(mode="json")
+    exclude = None if include_years else {"alternatives": {"__all__": {"years"}}}
+    return result.model_dump(mode="json", exclude=exclude)
 
 
 def list_presets() -> dict[str, Any]:

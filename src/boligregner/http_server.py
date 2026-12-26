@@ -12,8 +12,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from .engine import PRESETS, amortization_schedule, calculate
-from .models import AmortizationSchedule, CalculatorInput, CalculatorResult
+from .engine import PRESETS, calculate
+from .models import CalculatorInput, CalculatorResult
 
 app = FastAPI(
     title="dk-mortgage-calculator",
@@ -30,19 +30,6 @@ def api_calculate(input: CalculatorInput) -> CalculatorResult:
     """Accept a CalculatorInput body and return the computed CalculatorResult."""
     try:
         return calculate(input)
-    except ValueError as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
-
-
-@app.post("/api/amortization/{alt_index}", response_model=AmortizationSchedule)
-def api_amortization(alt_index: int, input: CalculatorInput) -> AmortizationSchedule:
-    """Return the year-by-year amortization schedule for one alternative."""
-    if alt_index < 0 or alt_index >= len(input.alternatives):
-        raise HTTPException(
-            status_code=404, detail=f"Alternative index {alt_index} out of range"
-        )
-    try:
-        return amortization_schedule(input, alt_index)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
 
