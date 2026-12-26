@@ -208,13 +208,6 @@ def _per_month(payment: Decimal, ppy: int) -> Decimal:
     return payment * Decimal(ppy) / _TWELVE
 
 
-def _fixed_payment(spec: LoanSpec) -> Decimal | None:
-    """The T-lån payment per payment period, from the monthly fixed_monthly_ydelse."""
-    if spec.fixed_monthly_ydelse is None:
-        return None
-    return spec.fixed_monthly_ydelse * _TWELVE / Decimal(spec.payments_per_year)
-
-
 def _amortization_rate(spec: LoanSpec) -> Decimal:
     """The rate used for annuity payment and amortization schedule."""
     return spec.rate
@@ -356,20 +349,29 @@ def _solve_for_n(hovedstol: Decimal, monthly_rate: Decimal, payment: Decimal) ->
     return n_ceil
 
 
-def _fixed_payment_periods(
+def _fixed_payment(
+    spec: LoanSpec,
+    monthly_ydelse: Decimal | None,
     hovedstol: Decimal,
-    periodic_rate: Decimal,
-    payment: Decimal,
-    interest_only_periods: int,
-    max_periods: int,
-) -> int:
-    """Term of a T-lån: the interest-only periods, then the fixed payment until paid off.
+    annual_rate: Decimal,
+) -> Decimal | None:
+    """The T-lån payment per payment period, without bidrag. None for other loans.
 
-    Returns max_periods if the payment never pays off the loan. The term can be
-    longer than max_periods.
+    A T-lån must be paid off within maturity_years. If monthly_ydelse is too low
+    for that at annual_rate, the payment is the annuity that pays off the loan
+    exactly at that limit.
     """
-    amortizing = _solve_for_n(hovedstol, periodic_rate, payment)
-    return max_periods if amortizing < 0 else interest_only_periods + amortizing
+    if monthly_ydelse is None:
+        return None
+    ppy = spec.payments_per_year
+    agreed = monthly_ydelse * _TWELVE / Decimal(ppy)
+    periods = int(_qceil(spec.maturity_years * Decimal(ppy)))
+    lowest = _annuity_payment(
+        hovedstol,
+        _periodic_rate(annual_rate, ppy),
+        periods - spec.interest_only_years * ppy,
+    )
+    return max(agreed, lowest)
 
 
 def _amortize(
@@ -427,12 +429,6 @@ def _amortize(
             continue
 
         principal = current_payment - interest
-
-        if principal < _ZERO:
-            # Payment doesn't cover interest — balance grows (T-lån under shock)
-            balance += interest - current_payment
-            yield interest, _ZERO, balance
-            continue
 
         balance -= principal
         if balance < _ZERO:
@@ -758,13 +754,16 @@ def _compute_component(
     actual_maturity_years: Decimal | None = None
     payment_with_afdrag: Decimal | None = None
 
-    fixed_payment = _fixed_payment(spec)
+    fixed_payment = _fixed_payment(
+        spec, spec.fixed_monthly_ydelse, hovedstol, annuity_rate
+    )
     if fixed_payment is not None:
         payment = fixed_payment
         if io_months > 0:
             payment = hovedstol * r
             payment_with_afdrag = fixed_payment
-        actual_n = _fixed_payment_periods(hovedstol, r, fixed_payment, io_months, n)
+        # min: rounding can add a period to a payment that needs exactly n
+        actual_n = min(n, io_months + _solve_for_n(hovedstol, r, fixed_payment))
         actual_maturity_years = Decimal(actual_n) / Decimal(ppy)
         aap = _aap(
             hovedstol,
@@ -824,6 +823,9 @@ def _compute_component(
         ),
         aap_before_tax=aap,
         interest_only_years=spec.interest_only_years,
+        fixed_monthly_ydelse=(
+            _per_month(fixed_payment, ppy) if fixed_payment is not None else None
+        ),
         actual_maturity_years=actual_maturity_years,
         par_capped=par_capped,
     )
@@ -956,7 +958,10 @@ def _horizon_scenarios(
             io_months = spec.interest_only_years * ppy
             path = _rate_path(spec, shock, n, ppy)
 
-            fixed_payment = _fixed_payment(spec)
+            # The loan starts at today's rate, so its payment there is the lowest one.
+            fixed_payment = _fixed_payment(
+                spec, comp.fixed_monthly_ydelse, comp.hovedstol, path[0]
+            )
 
             monthly = list(
                 _amortize(
@@ -1317,32 +1322,21 @@ def amortization_schedule(
         # Build rate path for the full term (no shock)
         path = _rate_path(spec, _ZERO, n, ppy)
 
-        fixed_payment = _fixed_payment(spec)
-        if fixed_payment is not None:
-            r = _periodic_rate(_amortization_rate(spec), ppy)
-            actual_n = _fixed_payment_periods(
-                comp.hovedstol, r, fixed_payment, io_months, n
+        monthly = list(
+            _amortize(
+                comp.hovedstol,
+                path,
+                n,
+                interest_only_months=io_months,
+                payment=_fixed_payment(
+                    spec, comp.fixed_monthly_ydelse, comp.hovedstol, path[0]
+                ),
+                ppy=ppy,
             )
-            monthly = list(
-                _amortize(
-                    comp.hovedstol,
-                    path,
-                    actual_n,
-                    interest_only_months=io_months,
-                    payment=fixed_payment,
-                    ppy=ppy,
-                )
-            )
-        else:
-            monthly = list(
-                _amortize(
-                    comp.hovedstol,
-                    path,
-                    n,
-                    interest_only_months=io_months,
-                    ppy=ppy,
-                )
-            )
+        )
+        if comp.actual_maturity_years is not None:
+            # A T-lån can be paid off before n
+            monthly = monthly[: int(comp.actual_maturity_years * ppy)]
         bidrag_charge = (
             spec.bidragssats * comp.hovedstol / Decimal(ppy)
             if spec.bidragssats > _ZERO
@@ -1350,13 +1344,7 @@ def amortization_schedule(
         )
         comp_monthly.append((monthly, ppy, bidrag_charge))
 
-    # n_years: max of nominal maturity and actual T-lån term (ceil to years)
-    n_years = int(
-        max(
-            max(spec.maturity_years for spec in alt.components),
-            max((len(m) + p - 1) // p for m, p, _ in comp_monthly),
-        )
-    )
+    n_years = int(_qceil(max(spec.maturity_years for spec in alt.components)))
 
     years: list[AmortizationYear] = []
     for year in range(1, n_years + 1):
