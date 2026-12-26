@@ -1309,10 +1309,10 @@ document.getElementById('input-form').addEventListener('submit', (e) => { e.prev
 function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
 function fmtPct(v) { return (Number(v)*100).toFixed(2).replace('.', ',') + '%'; }
 function fmtPctPP(v) { return (Number(v)*100).toFixed(2).replace('.', ','); }
-function fmtSignedDKK(v) {
+function fmtSignedDKK(v, unit) {
   const n = Number(v);
   const sign = n >= 0 ? '+' : '−';
-  return sign + Math.abs(n).toLocaleString('da-DK', {maximumFractionDigits: 0}) + ' kr./md';
+  return sign + Math.abs(n).toLocaleString('da-DK', {maximumFractionDigits: 0}) + ' ' + unit;
 }
 function fmtSignedPP(v) {
   const n = Number(v);
@@ -1359,7 +1359,7 @@ async function renderResults(result) {
   // overview table
   html += '<h2>Finansieringsoversigt</h2>';
   html += '<div class="card"><table><thead><tr>';
-  html += '<th>Alternativ</th><th>Hovedstol</th><th>Gns.kurs</th><th>Kursværdi</th><th>Udst.omk.</th><th>Kontant</th><th>Ydl. f.s.</th><th>Ydl. e.s.</th><th>ÅOP f.s.</th>';
+  html += '<th>Alternativ</th><th>Hovedstol</th><th>Gns.kurs</th><th>Kursværdi</th><th>Udst.omk.</th><th>Kontant</th><th>Ydl. f.s. (kr./md)</th><th>Ydl. e.s. (kr./md)</th><th>ÅOP f.s.</th>';
   html += '</tr></thead><tbody>';
   result.alternatives.forEach((alt, i) => {
     const color = ALT_COLORS[i % ALT_COLORS.length];
@@ -1391,9 +1391,9 @@ async function renderResults(result) {
   const minAap = Math.min(...alts.map(a => Number(a.aap_before_tax)));
   html += '<tr class="forskel">';
   html += '<td>Forskel</td>';
-  html += '<td class="num">' + fmtSignedDKK(maxHovedstol - minHovedstol) + '</td>';
+  html += '<td class="num">' + fmtSignedDKK(maxHovedstol - minHovedstol, 'kr.') + '</td>';
   html += '<td></td><td></td><td></td><td></td><td></td>';
-  html += '<td class="num">' + fmtSignedDKK(maxYdelse - minYdelse) + '</td>';
+  html += '<td class="num">' + fmtSignedDKK(maxYdelse - minYdelse, 'kr./md') + '</td>';
   html += '<td class="num">' + fmtSignedPP(maxAap - minAap) + '</td>';
   html += '</tr>';
   html += '</tbody></table></div>';
@@ -1407,7 +1407,7 @@ async function renderResults(result) {
     html += '<div class="horizon-alt">';
     html += '<div class="horizon-alt-title"><span class="dot dot-' + color + '"></span>' + escapeHtml(ha.alternative_label) + '</div>';
     html += '<div class="card"><table><thead><tr>';
-    html += '<th>Renteændring</th><th>Ydelse start</th><th>Ydelse slut</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
+    html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
     ha.scenarios.forEach((sc) => {
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';

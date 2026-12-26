@@ -27,7 +27,6 @@ from tests.test_engine import (  # noqa: E402
     REFERENCE_CASES,
     _effective_aap,
     _horizon_row,
-    _monthly_equiv_ydelse,
 )
 
 # ── Formatting helpers ──────────────────────────────────────────────
@@ -134,7 +133,7 @@ def _rows_for_case(case: dict) -> list[Row]:
         )
 
     if "ydelse" in exp:
-        actual = _monthly_equiv_ydelse(alt, case["component_ppys"])
+        actual = alt.ydelse_before_tax
         expected = exp["ydelse"]
         rows.append(
             (

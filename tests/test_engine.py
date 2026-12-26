@@ -1247,20 +1247,6 @@ class TestAmortizationScheduleInvariants:
 # parametrized test methods auto-generate test IDs for every (case × metric).
 
 
-def _monthly_equiv_ydelse(alt, component_ppys):
-    """Convert per-period ydelse to monthly-equivalent.
-
-    Realkredit pays quarterly (ppy=4), bank pays monthly (ppy=12).
-    The AlternativeSummary.ydelse_before_tax is the sum of per-period
-    ydelse across components — mixing quarterly and monthly. This helper
-    converts each component's per-period ydelse to monthly, then sums.
-    """
-    return sum(
-        comp.ydelse_before_tax * Decimal(ppy) / Decimal(12)
-        for comp, ppy in zip(alt.components, component_ppys)
-    )
-
-
 def _effective_aap(alt, aap_ppy):
     """Convert nominal annual ÅOP to effective annual rate.
 
@@ -1313,7 +1299,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),  # exact
@@ -1379,7 +1364,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2716000),
@@ -1446,7 +1430,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2547000),  # exact
@@ -1514,7 +1497,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6605000),  # exact
@@ -1581,7 +1563,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6651000),
@@ -1634,7 +1615,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6601000),
@@ -1688,7 +1668,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
@@ -1754,7 +1733,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
@@ -1820,7 +1798,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
@@ -1886,7 +1863,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2686000),  # ~2 000 kr off (rounding)
@@ -1936,7 +1912,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
@@ -1986,7 +1961,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
@@ -2036,7 +2010,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
@@ -2086,7 +2059,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2705000),
@@ -2136,7 +2108,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2705000),
@@ -2160,8 +2131,8 @@ REFERENCE_CASES: list[dict] = [
         },
     },
     # ── Samlet F1 T-lån, 21 år ──────────────────────────────────────
-    # T-lån: fixed monthly ydelse, variable duration.  PDF monthly ydelse
-    # converted to quarterly excluding bidrag.  ÅOP tolerance 1pp (bidrag
+    # T-lån: fixed ydelse, variable duration.  fixed_ydelse is the PDF
+    # monthly ydelse excluding bidrag.  ÅOP tolerance 1pp (bidrag
     # on declining balance approximates boligregner.dk's method).
     {
         "id": "apr2023_tlaan_21",
@@ -2183,14 +2154,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("77585.40"),
+                            fixed_ydelse=Decimal("25861.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),  # exact
@@ -2250,14 +2220,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("73418.40"),
+                            fixed_ydelse=Decimal("24472.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2291,14 +2260,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("71834.40"),
+                            fixed_ydelse=Decimal("23944.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2332,14 +2300,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("69818.40"),
+                            fixed_ydelse=Decimal("23272.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2373,14 +2340,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("68423.40"),
+                            fixed_ydelse=Decimal("22807.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2414,14 +2380,13 @@ REFERENCE_CASES: list[dict] = [
                             maturity_years=30,
                             issue_costs_nominal=Decimal(81053),
                             bidragssats=Decimal("0.0048"),
-                            fixed_ydelse=Decimal("61202.40"),
+                            fixed_ydelse=Decimal("20400.80"),
                             provenu_share=Decimal(1),
                         ),
                     ],
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
@@ -2465,7 +2430,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(3569000),
@@ -2525,7 +2489,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(3569000),
@@ -2585,7 +2548,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12219000),
@@ -2644,7 +2606,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2537000),
@@ -2712,7 +2673,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2543000),
@@ -2781,7 +2741,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12180000),
@@ -2841,7 +2800,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12187000),
@@ -2900,7 +2858,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),
@@ -2966,7 +2923,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),
@@ -3032,7 +2988,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2546000),
@@ -3099,7 +3054,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "component_ppys": [4],
         "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2546000),
@@ -3184,7 +3138,7 @@ class TestReferenceComparison:
             pytest.skip("no ydelse reference for this case")
         result = calculate(ref_case["input"])
         alt = result.alternatives[0]
-        actual = _monthly_equiv_ydelse(alt, ref_case["component_ppys"])
+        actual = alt.ydelse_before_tax
         expected = ref_case["expected"]["ydelse"]
         tol = ref_case["tol"]["ydelse"]
         assert abs(actual - expected) / expected < tol, (
@@ -3588,12 +3542,12 @@ class TestTaxDeduction:
         inp = self._input(self._loan(payments_per_year=ppy), **tax)
         result = calculate(inp)
         alt = result.alternatives[0]
-        assert round(self._tax_value(alt) * ppy, 6) == tax_value
+        assert round(self._tax_value(alt) * 12, 6) == tax_value
 
         after_tax_cost = 222500 - tax_value
         row = _horizon_row(result, 0, Decimal(0))
         assert row.ydelse_start == alt.ydelse_after_tax
-        assert round(row.ydelse_slut * ppy, 6) == after_tax_cost
+        assert round(row.ydelse_slut * 12, 6) == after_tax_cost
         assert round(row.rente_total, 6) == 5 * after_tax_cost
 
         year = amortization_schedule(inp, 0).years[0]
@@ -3611,7 +3565,7 @@ class TestTaxDeduction:
         shocked = _horizon_row(result, 0, Decimal("0.02"))
         assert round(unchanged.rente_total, 6) == 5 * (89000 - 29904)
         assert round(shocked.rente_total, 6) == 5 * (129000 - 33600 - 7424)
-        assert round(shocked.ydelse_slut * 4, 6) == 129000 - 33600 - 7424
+        assert round(shocked.ydelse_slut * 12, 6) == 129000 - 33600 - 7424
 
     def test_limit_applies_to_each_year(self):
         """An amortizing loan that drops below the limit gets tax_rate from then on."""
@@ -3650,7 +3604,7 @@ class TestTaxDeduction:
         alt = calculate(
             self._input(self._loan(), tax_rate=Decimal("0.05"))
         ).alternatives[0]
-        assert round(self._tax_value(alt) * 4, 6) == 2500
+        assert round(self._tax_value(alt) * 12, 6) == 2500
 
     def test_two_loans_share_one_limit(self):
         """Realkredit 71,200 kr. (quarterly) + bank 54,000 kr. (monthly): each
@@ -3669,9 +3623,7 @@ class TestTaxDeduction:
         )
         result = calculate(inp)
         alt = result.alternatives[0]
-        realkredit, bank = (
-            self._tax_value(comp) * ppy for comp, ppy in zip(alt.components, (4, 12))
-        )
+        realkredit, bank = (self._tax_value(comp) * 12 for comp in alt.components)
         total = Decimal("33600") + Decimal("25200") * Decimal("0.256")
         assert round(realkredit + bank, 6) == total
         assert round(realkredit / bank, 6) == round(Decimal(71200) / 54000, 6)
@@ -3687,8 +3639,8 @@ class TestTaxDeduction:
         alt = calculate(
             self._input(loan, tax_deduction=TaxDeduction.COUPLE)
         ).alternatives[0]
-        assert alt.ydelse_before_tax == 80000 + Decimal(22500) / 4
-        assert round(self._tax_value(alt) * 4, 6) == 64960
+        assert alt.ydelse_before_tax == 80000 + Decimal(22500) / 12
+        assert round(self._tax_value(alt) * 12, 6) == 64960
 
     def test_mcp_tool_passes_the_choice_on(self):
         from boligregner.mcp_server import calculate_mortgage
@@ -3698,3 +3650,84 @@ class TestTaxDeduction:
             PRESETS["default"].model_copy(update={"tax_deduction": TaxDeduction.COUPLE})
         )
         assert result == expected.model_dump(mode="json")
+
+
+# ─── Payment period ──────────────────────────────────────────────────
+
+
+class TestMonthlyYdelse:
+    """Every ydelse is per month, whatever the loan's payments_per_year.
+
+    The invented loans are interest-only at 4% + 0.6% bidrag, so the after-tax
+    payment follows by hand: 1,200,000 kr. costs 55,200 kr. a year before tax.
+    """
+
+    @staticmethod
+    def _loan(ppy, share="1", **overrides) -> LoanSpec:
+        return LoanSpec(
+            **{
+                "component": LoanComponent.REALKREDIT,
+                "loan_type": LoanType.F1,
+                "rate": Decimal("0.04"),
+                "maturity_years": 30,
+                "bidragssats": Decimal("0.006"),
+                "payments_per_year": ppy,
+                "provenu_share": Decimal(share),
+                **overrides,
+            }
+        )
+
+    @staticmethod
+    def _input(*loans) -> CalculatorInput:
+        return CalculatorInput(
+            desired_provenu=Decimal(1_200_000),
+            start_date=date(2026, 1, 1),
+            tax_deduction=TaxDeduction.FLAT,
+            alternatives=[FinancingAlternative(label="A", components=list(loans))],
+        )
+
+    @pytest.mark.parametrize("ppy", [1, 4, 12])
+    def test_twelve_months_equal_first_year_of_schedule(self, ppy):
+        inp = self._input(self._loan(ppy))
+        alt = calculate(inp).alternatives[0]
+        year = amortization_schedule(inp, 0).years[0]
+        assert round(alt.ydelse_before_tax * 12, 6) == round(year.ydelse, 6)
+
+    @pytest.mark.parametrize("ppy", [1, 4, 12])
+    def test_horizon_payments_are_monthly(self, ppy):
+        inp = self._input(self._loan(ppy, interest_only_years=10))
+        row = _horizon_row(calculate(inp), 0, Decimal(0))
+        assert round(row.ydelse_slut, 6) == Decimal(55200) * Decimal("0.664") / 12
+
+    def test_quarterly_and_monthly_loan_add_up(self):
+        """Realkredit 960,000 kr. (quarterly) + bank 240,000 kr. (monthly)."""
+        inp = self._input(
+            self._loan(4, "0.8"),
+            self._loan(12, "0.2", component=LoanComponent.BANK, bidragssats=Decimal(0)),
+        )
+        result = calculate(inp)
+        alt = result.alternatives[0]
+        quarterly = _annuity_payment(Decimal(960_000), Decimal("0.01"), 120) + 1440
+        monthly = _annuity_payment(
+            Decimal(240_000), _monthly_rate(Decimal("0.04")), 360
+        )
+        assert round(alt.ydelse_before_tax, 6) == round(quarterly / 3 + monthly, 6)
+
+        year = amortization_schedule(inp, 0).years[0]
+        assert round(alt.ydelse_before_tax * 12, 6) == round(year.ydelse, 6)
+        # 44,160 kr. + 9,600 kr. interest + bidrag at the start of the year
+        tax_value = Decimal(53760) * Decimal("0.336") / 12
+        assert round(alt.ydelse_before_tax - alt.ydelse_after_tax, 6) == tax_value
+        row = _horizon_row(result, 0, Decimal(0))
+        assert row.ydelse_start == alt.ydelse_after_tax
+
+    def test_fixed_ydelse_is_monthly(self):
+        """8,000 kr./md is 24,000 kr. a quarter, and bidrag is 600 kr./md."""
+        inp = self._input(
+            self._loan(4, loan_type=LoanType.T, fixed_ydelse=Decimal(8000))
+        )
+        alt = calculate(inp).alternatives[0]
+        assert alt.ydelse_before_tax == 8600
+        quarters = _solve_for_n(Decimal(1_200_000), Decimal("0.01"), Decimal(24000))
+        assert alt.components[0].actual_maturity_years == Decimal(quarters) / 4
+        assert amortization_schedule(inp, 0).years[0].ydelse == 12 * 8600

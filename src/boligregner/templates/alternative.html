@@ -414,7 +414,7 @@ function renderPage(result, sched) {
   const ha = result.horizon_analyses[ALT_INDEX];
   if (ha) {
     html += '<div class="card"><table><thead><tr>';
-    html += '<th>Renteændring</th><th>Ydelse start</th><th>Ydelse slut</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
+    html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
     ha.scenarios.forEach((sc) => {
       const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';

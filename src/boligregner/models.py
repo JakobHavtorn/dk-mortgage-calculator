@@ -3,6 +3,11 @@
 These mirror the table structure on boligregner.dk/resultater/beregning:
   - CalculatorInput: the parameters a user supplies (provenu, loan-type, rates, dates)
   - CalculatorResult: the three-alternative comparison + horizon analysis
+
+Period of a ydelse: fixed_ydelse and every ydelse in a CalculatorResult are
+monthly amounts (kr./md), whatever the loan's payments_per_year. A loan that
+pays 30,000 kr. each quarter has a ydelse of 10,000 kr./md. Fields that end in
+_total cover the horizon period, and an AmortizationYear covers one year.
 """
 
 from __future__ import annotations
@@ -148,7 +153,8 @@ class LoanSpec(BaseModel):
     )
     fixed_ydelse: Decimal | None = Field(
         default=None,
-        description="Fixed monthly ydelse for T-lån (overrides annuity calculation). "
+        description="Fixed ydelse for T-lån in kr. per month, excluding bidrag, "
+        "whatever payments_per_year is (overrides annuity calculation). "
         "The loan term adjusts to fit this payment.",
     )
     reference_rate: Decimal | None = Field(
@@ -329,8 +335,8 @@ class LoanComponentResult(BaseModel):
     kursvaerdi: Decimal  # kursværdi
     udstedelsesomkostning: Decimal
     kontant: Decimal  # actual cash received
-    ydelse_before_tax: Decimal  # monthly payment incl. afdrag+rente+bidrag
-    ydelse_after_tax: Decimal  # less this loan's share of the tax value
+    ydelse_before_tax: Decimal  # kr./md, incl. afdrag+rente+bidrag
+    ydelse_after_tax: Decimal  # kr./md, less this loan's share of the tax value
     aap_before_tax: Decimal  # ÅOP før skat (annual cost in percent)
     interest_only_years: int = 0  # Years of afdragsfrihed (0 = standard annuity)
     actual_maturity_years: Decimal | None = (
@@ -350,8 +356,8 @@ class AlternativeSummary(BaseModel):
     total_kursvaerdi: Decimal
     total_udstedelsesomkostning: Decimal
     total_kontant: Decimal
-    ydelse_before_tax: Decimal  # aggregated monthly payment at start
-    ydelse_after_tax: Decimal
+    ydelse_before_tax: Decimal  # kr./md, sum of all components
+    ydelse_after_tax: Decimal  # kr./md, sum of all components
     aap_before_tax: Decimal  # blended ÅOP
     components: list[LoanComponentResult]
 
@@ -360,8 +366,8 @@ class ScenarioRow(BaseModel):
     """One row in the horizon (periodeomkostning) table for a given rate shock."""
 
     rate_shock: Decimal  # the shock applied, e.g. -0.02
-    ydelse_start: Decimal  # monthly payment after tax at period start
-    ydelse_slut: Decimal  # monthly payment after tax at horizon (after shock)
+    ydelse_start: Decimal  # kr./md after tax at period start
+    ydelse_slut: Decimal  # kr./md after tax at horizon (after shock)
     rente_total: Decimal  # total interest+bidrag over period, after tax
     afdrag_total: Decimal  # total principal paid over period
     ydelse_total: Decimal  # rente_total + afdrag_total

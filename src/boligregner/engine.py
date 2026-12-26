@@ -200,6 +200,22 @@ def _monthly_rate(annual_rate: Decimal) -> Decimal:
     return _periodic_rate(annual_rate, 12)
 
 
+def _per_month(payment: Decimal, ppy: int) -> Decimal:
+    """Monthly amount (kr./md) of a payment made ppy times a year.
+
+    The engine amortizes per payment period. Every ydelse in a result is
+    monthly, so loans with different periods can be added and compared.
+    """
+    return payment * Decimal(ppy) / _TWELVE
+
+
+def _fixed_payment(spec: LoanSpec) -> Decimal | None:
+    """The T-lån payment per payment period, from the monthly fixed_ydelse."""
+    if spec.fixed_ydelse is None:
+        return None
+    return spec.fixed_ydelse * _TWELVE / Decimal(spec.payments_per_year)
+
+
 def _amortization_rate(spec: LoanSpec) -> Decimal:
     """The rate used for annuity payment and amortization schedule."""
     return spec.rate
@@ -649,22 +665,22 @@ class _TaxRule:
 
 
 def _payments_after_tax(
-    payments: list[tuple[Decimal, Decimal, int]], tax: _TaxRule
+    payments: list[tuple[Decimal, Decimal]], tax: _TaxRule
 ) -> list[Decimal]:
-    """After-tax payment of each loan in one alternative.
+    """After-tax monthly payment of each loan in one alternative.
 
-    payments: per loan (payment, deductible part of it, payments per year).
-    The deductible parts are annualized to test them against the yearly limit.
+    payments: per loan (monthly payment, deductible part of it). The
+    deductible parts are annualized to test them against the yearly limit.
     """
     rate = tax.average_rate(
-        sum((deductible * ppy for _, deductible, ppy in payments), _ZERO)
+        sum((deductible for _, deductible in payments), _ZERO) * _TWELVE
     )
-    return [payment - deductible * rate for payment, deductible, _ in payments]
+    return [payment - deductible * rate for payment, deductible in payments]
 
 
 def _first_deductible(spec: LoanSpec, hovedstol: Decimal) -> Decimal:
-    """Interest + bidrag in the first payment."""
-    return hovedstol * _periodic_rate(_effective_rate(spec), spec.payments_per_year)
+    """Interest + bidrag in the first payment, per month."""
+    return hovedstol * _monthly_rate(_effective_rate(spec))
 
 
 # ─── Per-component computation ───────────────────────────────────────
@@ -722,9 +738,10 @@ def _compute_component(
 
     actual_maturity_years: Decimal | None = None
 
-    if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-        ydelse_bs = spec.fixed_ydelse + bidrag_charge
-        actual_n = _solve_for_n(hovedstol, r, spec.fixed_ydelse)
+    fixed_payment = _fixed_payment(spec)
+    if fixed_payment is not None:
+        payment = fixed_payment
+        actual_n = _solve_for_n(hovedstol, r, fixed_payment)
         if actual_n < 0:
             actual_n = n
         actual_maturity_years = Decimal(actual_n) / Decimal(ppy)
@@ -733,14 +750,13 @@ def _compute_component(
             aap_rate_path,
             actual_n,
             kontant,
-            payment=spec.fixed_ydelse,
+            payment=fixed_payment,
             ppy=ppy,
             bidragssats=spec.bidragssats,
         )
     elif io_months > 0:
         amort_months = n - io_months
-        annuity_payment = _annuity_payment(hovedstol, r, amort_months)
-        ydelse_bs = annuity_payment + bidrag_charge
+        payment = _annuity_payment(hovedstol, r, amort_months)
         aap = _aap(
             hovedstol,
             aap_rate_path,
@@ -750,8 +766,7 @@ def _compute_component(
             ppy=ppy,
         )
     else:
-        annuity_payment = _annuity_payment(hovedstol, r, n)
-        ydelse_bs = annuity_payment + bidrag_charge
+        payment = _annuity_payment(hovedstol, r, n)
         aap = _aap(
             hovedstol,
             aap_rate_path,
@@ -759,6 +774,7 @@ def _compute_component(
             kontant,
             ppy=ppy,
         )
+    ydelse_bs = _per_month(payment + bidrag_charge, ppy)
     ydelse_es = ydelse_bs - _first_deductible(spec, hovedstol) * tax_rate
 
     return LoanComponentResult(
@@ -879,7 +895,7 @@ def _horizon_scenarios(
 
     for shock in rate_shocks:
         deductible_by_year = [_ZERO] * horizon_years
-        payments_slut: list[tuple[Decimal, Decimal, int]] = []
+        payments_slut: list[tuple[Decimal, Decimal]] = []
         afdrag_total = _ZERO
         restgaeld_total = _ZERO
         indfrielse_total = _ZERO
@@ -908,10 +924,7 @@ def _horizon_scenarios(
             io_months = spec.interest_only_years * ppy
             path = _rate_path(spec, shock, n, ppy)
 
-            if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-                fixed_payment = spec.fixed_ydelse
-            else:
-                fixed_payment = None
+            fixed_payment = _fixed_payment(spec)
 
             monthly = list(
                 _amortize(
@@ -1023,7 +1036,10 @@ def _horizon_scenarios(
                 else:
                     annuity_end = _annuity_payment(balance, r_end, remaining)
                 payments_slut.append(
-                    (annuity_end + bidrag_charge, interest_end + bidrag_charge, ppy)
+                    (
+                        _per_month(annuity_end + bidrag_charge, ppy),
+                        _per_month(interest_end + bidrag_charge, ppy),
+                    )
                 )
         rente_total = sum(
             (d * (_ONE - tax.average_rate(d)) for d in deductible_by_year), _ZERO
@@ -1055,11 +1071,7 @@ def _apply_tax_rule(
     """Set each loan's ydelse_after_tax from the tax value of all loans together."""
     after_tax = _payments_after_tax(
         [
-            (
-                comp.ydelse_before_tax,
-                _first_deductible(spec, comp.hovedstol),
-                spec.payments_per_year,
-            )
+            (comp.ydelse_before_tax, _first_deductible(spec, comp.hovedstol))
             for spec, comp in components
         ],
         tax,
@@ -1279,9 +1291,10 @@ def amortization_schedule(
         # Build rate path for the full term (no shock)
         path = _rate_path(spec, _ZERO, n, ppy)
 
-        if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
+        fixed_payment = _fixed_payment(spec)
+        if fixed_payment is not None:
             r = _periodic_rate(_amortization_rate(spec), ppy)
-            actual_n = _solve_for_n(comp.hovedstol, r, spec.fixed_ydelse)
+            actual_n = _solve_for_n(comp.hovedstol, r, fixed_payment)
             if actual_n < 0:
                 actual_n = n
             monthly = list(
@@ -1289,7 +1302,7 @@ def amortization_schedule(
                     comp.hovedstol,
                     path,
                     actual_n,
-                    payment=spec.fixed_ydelse,
+                    payment=fixed_payment,
                     ppy=ppy,
                 )
             )
