@@ -3966,6 +3966,34 @@ class TestStrictInput:
         with pytest.raises(ValueError, match=message):
             CalculatorInput.model_validate(self._data(**loan))
 
+    @pytest.mark.parametrize(
+        "ejendomsvaerdi, is_valid", [(3125000, True), (3000000, False)]
+    )
+    def test_missing_bank_loan(self, ejendomsvaerdi, is_valid):
+        """Realkredit covers 80% of a private home; the provenu is 2,500,000 kr."""
+        data = self._data()
+        data |= {"ejendomsvaerdi": ejendomsvaerdi, "ejendomstype": "private"}
+        if is_valid:
+            result = calculate(CalculatorInput.model_validate(data))
+            assert result.alternatives[0].total_kontant >= 2500000
+        else:
+            with pytest.raises(
+                ValueError, match="'30 år DESTR' needs a bank loan of 100000 kr"
+            ):
+                CalculatorInput.model_validate(data)
+
+    def test_bank_loan_covers_the_rest(self):
+        data = self._data(provenu_share="0.8")
+        data |= {"ejendomsvaerdi": 3000000, "ejendomstype": "private"}
+        data["alternatives"] = data["alternatives"][:1]
+        loans = data["alternatives"][0]["components"]
+        loans.append({**loans[0], "component": "bank", "provenu_share": "0.2"})
+        for loan in loans:
+            loan["udstedelsesomkostninger_pct"] = 0
+        result = calculate(CalculatorInput.model_validate(data))
+        kontant = [c.kontant for c in result.alternatives[0].components]
+        assert kontant == [2400000, 100000]
+
     def test_shares_with_a_float_rounding_error(self):
         """The page calculates 1 - share in JavaScript, which gives such errors."""
         data = self._data(provenu_share=str(1 - 0.9))
