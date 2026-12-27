@@ -10,11 +10,14 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 
 **Deep module design.** The engine (`engine.py`) is the single source of truth: `calculate(CalculatorInput) -> CalculatorResult`. Each alternative in the result has its loans, its horizon scenarios and its yearly table. Everything else is a thin adapter:
 
+- `loan_types.py` — `LoanType`, and `LOAN_RULES`: the fields, the rate rule, the default date of the first rate change and the longest term of each type
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
+- `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
+- `kurs.py` — The kurs of a callable fixed-rate obligation after a renteændring. The only place with a price model
 - `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
-- `page_facts.py` — Domain facts for the page scripts, taken from `models.py` and `engine.py`: loan types with their form fields, belåningsgrænser, tax limits, default rate shocks
+- `page_facts.py` — Domain facts for the page scripts, taken from `loan_types.py` and `models.py`: loan types with their form fields, belåningsgrænser, tax limits, default rate shocks
 - `templates/base.html` — Layout of both pages. It puts `FACTS`, `shared.css` and `shared.js` inline in the page (no build step)
 - `templates/shared.js`, `templates/shared.css`, `templates/theme_toggle.html` — Code and styles that both pages use: formatting, theme, calculation in the URL, API calls, tax note, horizon table
 - `templates/results.html` — Overview: the form, the comparison and the charts
@@ -22,6 +25,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
 - `tests/test_pages.py` — Tests of the rendered pages and `page_facts.py`; `tests/shared.test.mjs` tests `shared.js`
 - `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
+- `tests/test_presets.py` — Tests of the preset builder
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
 
 ## Loan types and features
@@ -30,21 +34,25 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 
 All realkredit loans fall into two classes:
 
-- **Kontantlån** (F1/F3/F5, T, CITA/CIBOR/DESTR, and FIXED with `coupon_rate` set): hovedstol = kursværdi at par =
+- **Kontantlån** (F1/F3/F5, T, CIBOR/DESTR, and FIXED with `coupon_rate` set): hovedstol = kursværdi at par =
   `round_up_1000(provenu + udst.omk)`. Amortization runs on this par hovedstol.
   `obligationshovedstol` (the nominal bond amount) is tracked separately for bond
   pricing and redemption. `kursvaerdi = hovedstol` (at par).
-- **Obligationslån** (FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
+- **Obligationslån** (CITA, and FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
   `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
+
+For FIXED and CITA realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`_kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
 
 Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 ### Loan types
 
-- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
+`LOAN_RULES` in `loan_types.py` holds the rules of each type. To add a type, add it to `LoanType` and `LOAN_RULES`. Do not compare `loan_type` in `models.py` or `engine.py`: read `spec.rules`.
+
+- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect the redemption price, not amortization. `_FixedRateRedemption` in `engine.py` redeems it through its obligationsrestgæld × the kurs from `kurs.py`, plus omkostninger, and for a kontantlån plus tax on the kursgevinst.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. A rate shock changes the rate and the payment from the first refinancing (`rate_fixed_until`), redemption at par.
-- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
-- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. `_annual_rate()` converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
+- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_amortize()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
+- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. Its rule converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
 - `CIBOR` — CIBOR-referencerente: same structure as CITA, without the day count, and rate shocks start at the next quarter. Being phased out in favor of DESTR.
 - `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
 
@@ -61,7 +69,7 @@ All monetary values in the engine are `Decimal`. Never use `float` for money. Ev
 Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
 
 ### Strict input
-`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
+`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. `LoanSpec` has the fields of all loan types; `LOAN_RULES` says which of them a type needs and allows. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
@@ -93,7 +101,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 - Do not modify http_server.py templates path logic (uses `Path(__file__).parent`)
 - Do not use `text-transform: uppercase` on labels (sentence case only)
 - Do not hardcode alternative count or color count — both are dynamic
-- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CITA/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
+- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
 - Do not treat bidrag as non-deductible for any realkredit loan type
 - Do not use `TaxDeduction.FLAT` outside comparisons with boligregner.dk; every reference case asks for it explicitly
 
@@ -159,7 +167,7 @@ making material changes.
 
 ### When to update docs
 
-- **Add or change a `LoanType` or loan feature**: update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
+- **Add or change a `LoanType` or loan feature**: change the rules in `loan_types.py`, then update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
 - **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/test_engine.py` as `REFERENCE_CASES` dicts.
 - **Add or change a market data source**: update `market-data-sources.md` and `market-data-plan.md`.
 - **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.

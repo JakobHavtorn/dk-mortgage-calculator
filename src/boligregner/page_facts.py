@@ -7,14 +7,12 @@ the form and its hints, never for the calculation.
 
 from __future__ import annotations
 
-from .engine import MONTHS_BETWEEN_FIXINGS, YEARS_AT_ONE_RATE
+from .loan_types import LOAN_RULES, LoanType
 from .models import (
     LTV_BRACKETS,
-    REFERENCE_RATE_TYPES,
     TAX_NEDSLAG_LIMITS,
     CalculatorInput,
     Ejendomstype,
-    LoanType,
 )
 
 # In the order of the form.
@@ -38,24 +36,21 @@ _FIXING_PERIOD_NAMES = {3: "næste kvartal", 6: "næste halvår"}
 
 def _default_rate_fixed_until(loan_type: LoanType) -> str | None:
     """When the rate first changes if the user gives no date. None if no date applies."""
-    if loan_type in YEARS_AT_ONE_RATE:
-        return f"{YEARS_AT_ONE_RATE[loan_type]} år"
-    if loan_type in MONTHS_BETWEEN_FIXINGS:
-        return _FIXING_PERIOD_NAMES[MONTHS_BETWEEN_FIXINGS[loan_type]]
+    rules = LOAN_RULES[loan_type]
+    if rules.years_at_one_rate is not None:
+        return f"{rules.years_at_one_rate} år"
+    if rules.months_between_fixings is not None:
+        return _FIXING_PERIOD_NAMES[rules.months_between_fixings]
     return None
 
 
 def _form_fields(loan_type: LoanType) -> list[str]:
     """The LoanSpec fields that the form shows for a loan type, in order."""
-    if loan_type in REFERENCE_RATE_TYPES:
-        fields = ["reference_rate", "margin"]
-    else:
-        fields = ["rate"]
-    if loan_type == LoanType.FIXED:
+    rules = LOAN_RULES[loan_type]
+    fields = [*rules.required]
+    if rules.obligationslaan:
         fields.append("kurs")
-    if loan_type == LoanType.T:
-        fields.append("fixed_monthly_ydelse")
-    if _default_rate_fixed_until(loan_type) is not None:
+    if "rate_fixed_until" in rules.fields:
         fields.append("rate_fixed_until")
     return [*fields, "interest_only_years"]
 

@@ -46,6 +46,14 @@ def test_facts_name_every_loan_type_and_ejendomstype():
     }
 
 
+def test_only_obligationslaan_have_a_kurs_field():
+    with_kurs = {
+        t["value"] for t in page_facts()["loan_types"] if "kurs" in t["fields"]
+    }
+
+    assert with_kurs == {"fixed", "cita"}
+
+
 @pytest.mark.parametrize("facts", page_facts()["loan_types"], ids=lambda t: t["value"])
 def test_form_fields_make_a_valid_loan(facts):
     fields = {name: _FIELD_VALUES[name] for name in facts["fields"]}

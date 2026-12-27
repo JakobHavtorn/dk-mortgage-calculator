@@ -699,7 +699,9 @@ function changeAlternative(control, change) {
 
 // ── Loan type change handler ──
 // Starting values for the fields that the old loan type does not have
-const NEW_LOAN_VALUES = {rate: '0.035', reference_rate: '0.0315', margin: '0.0025', kurs: '94.52', fixed_monthly_ydelse: '9900'};
+const NEW_LOAN_VALUES = {rate: '0.035', reference_rate: '0.0315', margin: '0.0025', fixed_monthly_ydelse: '9900'};
+// A kurs belongs to one obligation, so a new loan type never keeps the old one. Other types start at par.
+const NEW_LOAN_KURS = {fixed: '94.52'};
 
 function onLoanTypeChange(select) {
   changeAlternative(select, alternative => setLoanType(findLoan(alternative, 'realkredit'), select.value));
@@ -709,11 +711,10 @@ function onLoanTypeChange(select) {
 function setLoanType(loan, newType) {
   const {fields} = loanType(newType);
   if (fields.includes('rate') && loan.reference_rate) loan.rate = String(Number(loan.reference_rate) + Number(loan.margin));
-  if (loan.kurs === '100') loan.kurs = null; // par is the kurs of the types without a kurs field
   for (const [name, startValue] of Object.entries(NEW_LOAN_VALUES)) {
     loan[name] = fields.includes(name) ? loan[name] ?? startValue : null;
   }
-  loan.kurs ??= '100';
+  loan.kurs = NEW_LOAN_KURS[newType] ?? '100';
   loan.rate_fixed_until = null;
   loan.coupon_rate = null; // only for FIXED, and the form has no field for it
   loan.loan_type = newType;

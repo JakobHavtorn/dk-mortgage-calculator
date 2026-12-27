@@ -12,9 +12,10 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from .engine import PRESETS, calculate
+from .engine import calculate
 from .models import CalculatorInput, CalculatorResult
 from .page_facts import page_facts
+from .presets import PRESETS
 
 app = FastAPI(
     title="dk-mortgage-calculator",

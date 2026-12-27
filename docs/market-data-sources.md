@@ -1,7 +1,7 @@
 ---
 status: research
 created_at: 2026-10-05
-last_updated: 2026-10-11
+last_updated: 2026-12-27
 ---
 
 # Market Data Sources for dk-mortgage-calculator
@@ -11,10 +11,9 @@ Research conducted 2026-10-04. All sources verified with live data pulls.
 ## Summary
 
 The calculator currently hardcodes interest rates, bidragssatser, bond prices, issue costs, and reference
-rates in `engine.py` PRESETS. This document identifies open-access sources that can replace
+rates in `presets.py` (`DEFAULT_TERMS`). This document identifies open-access sources that can replace
 those hardcoded values. The current default preset contains three realkredit-only alternatives
-(DESTR, F1, and 4% FIXED); two-component alternatives with a bank loan can be built via
-`_make_alt`.
+(DESTR, F1, and 4% FIXED).
 
 **TL;DR — five sources cover all needs:**
 
@@ -516,18 +515,16 @@ stays hardcoded — it is institute-specific and no public API publishes borrowe
 
 | Value | Code location | Current hardcoded | Best source | Per-LTV? |
 |---|---|---|---|---|
-| Bidragssats default | `engine.py:58,113` (`_make_alt`, `_make_realkredit_only_alt` default param) | 0.006 (0.6%) | Mybanker.dk (all 4 institutes) | ✅ Yes |
-| DESTR rate | `engine.py:158` | 0.0340 (3.40% = reference + margin) | DST Statbank DNRENTD DESNAA (2.03% Sep 2026) + hardcoded margin 0.0025 | No |
-| DESTR reference_rate | `engine.py:161` | 0.0315 (3.15%) | DST Statbank DNRENTD DESNAA (2.03% Sep 2026) | No |
-| F1 realkredit rate | `engine.py:168` | 0.036 (3.6%) | RD.dk renteudvikling (2.27% Apr 2026) | No |
-| FIXED realkredit rate | `engine.py:176` | 0.04 (4.0%) | Nordea "500.000" page (coupon 4.00%) or Finans Danmark (4.49% proxy) | No |
-| FIXED bond price | `engine.py:177` | 94.52 | Nordea "500.000" page (95.45 for 4% obligation Oct 2026) | No |
-| Issue costs | `engine.py:160,170,178` | 0.0171–0.0177 | No API — institute websites only | No |
+| Bidragssats default | `DEFAULT_TERMS`, `bidragssats` of each loan type | 0.006 (0.6%) | Mybanker.dk (all 4 institutes) | ✅ Yes |
+| DESTR reference_rate | `DEFAULT_TERMS[LoanType.DESTR].reference_rate` | 0.0315 (3.15%) | DST Statbank DNRENTD DESNAA (2.03% Sep 2026) | No |
+| F1 realkredit rate | `DEFAULT_TERMS[LoanType.F1].rate` | 0.036 (3.6%) | RD.dk renteudvikling (2.27% Apr 2026) | No |
+| FIXED realkredit rate | `DEFAULT_TERMS[LoanType.FIXED].rate` | 0.04 (4.0%) | Nordea "500.000" page (coupon 4.00%) or Finans Danmark (4.49% proxy) | No |
+| FIXED bond price | `DEFAULT_TERMS[LoanType.FIXED].kurs` | 94.52 | Nordea "500.000" page (95.45 for 4% obligation Oct 2026) | No |
+| Issue costs | `DEFAULT_TERMS`, `udstedelsesomkostninger_pct` of each loan type | 0.0171–0.0177 | No API — institute websites only | No |
 
 The default preset is realkredit-only (DESTR, F1, FIXED) with no bank loan. F3, F5, and T-lån
 are not in the default preset but are supported by the engine and used in reference test
-cases. When a two-component alternative is built via `_make_alt`, the bank rate is a
-parameter (not hardcoded in the preset dict).
+cases. The caller sets the rate of a bank loan in its `LoanSpec`.
 
 ## What cannot be sourced from any free API
 
@@ -538,11 +535,11 @@ parameter (not hardcoded in the preset dict).
 
 | Value | Code location | Current default | Reason |
 |---|---|---|---|
-| Tax rate | `engine.py:152`, `models.py:243` | 0.336 (33.6%) | User-specific, not market data |
-| Bank share | `_make_alt` parameter | 0.20 (80/20 split) | User choice, not market data |
-| Rate shocks | `models.py:246` | [-2%, 0, +2%] | Analysis parameter, not market data |
-| T-lån fixed_monthly_ydelse | `models.py:121` (LoanSpec field) | None (user must set) | Loan-specific, not market data |
-| Maturity years | `engine.py:74` | 30 | Loan choice, not market data |
+| Tax rate | `presets.py`, `CalculatorInput.tax_rate` | 0.336 (33.6%) | User-specific, not market data |
+| Bank share | `LoanSpec.provenu_share` | 1.0 (one loan) | User choice, not market data |
+| Rate shocks | `CalculatorInput.rate_shocks` | [-2%, 0, +2%] | Analysis parameter, not market data |
+| T-lån fixed_monthly_ydelse | `LoanSpec.fixed_monthly_ydelse` | None (user must set) | Loan-specific, not market data |
+| Maturity years | `presets.py`, `LoanSpec.maturity_years` | 30 | Loan choice, not market data |
 
 ---
 
