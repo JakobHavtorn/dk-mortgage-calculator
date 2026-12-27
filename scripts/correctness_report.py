@@ -7,7 +7,7 @@ the unit tests by showing the magnitude of each deviation.
 Usage:
     uv run python scripts/correctness_report.py
 
-Imports REFERENCE_CASES from tests/test_engine.py.
+Imports REFERENCE_CASES from tests/reference_cases.py.
 """
 
 from __future__ import annotations
@@ -16,17 +16,15 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-# Add src/ and repo root to sys.path so we can import the engine and test data.
+# Add src/ and tests/ to sys.path so we can import the engine and test data.
 _repo_root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_repo_root / "src"))
-sys.path.insert(0, str(_repo_root))
+sys.path.insert(0, str(_repo_root / "tests"))
+
+from reference_cases import REFERENCE_CASES, horizon_row  # noqa: E402
 
 from boligregner.engine import calculate  # noqa: E402
 from boligregner.models import LoanType  # noqa: E402
-from tests.test_engine import (  # noqa: E402
-    REFERENCE_CASES,
-    _horizon_row,
-)
 
 # ── Formatting helpers ──────────────────────────────────────────────
 
@@ -191,7 +189,7 @@ def _rows_for_case(case: dict) -> list[Row]:
         )
 
     for shock, key in HORIZONS.items():
-        row = _horizon_row(result, 0, shock)
+        row = horizon_row(result, 0, shock)
         for name, expected in exp.get(key, {}).items():
             field = SHORT_NAMES.get(name, name)
             label = HORIZON_LABELS[field]
@@ -210,7 +208,7 @@ def _rows_for_case(case: dict) -> list[Row]:
     gns_refs = exp.get("horizon_indfrielseskurs")
     if gns_refs:
         for shock, expected_kurs in gns_refs.items():
-            row = _horizon_row(result, 0, shock)
+            row = horizon_row(result, 0, shock)
             actual_kurs = row.indfrielseskurs
             metric = f"Indfrielseskurs ({_shock_label(shock)})"
             rows.append(

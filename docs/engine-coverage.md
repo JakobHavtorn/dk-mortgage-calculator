@@ -56,10 +56,10 @@ mortgage system; this document tracks the engine's scope.
 | Date of the first refinancing or fixing | `rate_fixed_until` on `LoanSpec`, with a default per loan type | ✅ Implemented |
 | Kurs of a fixed-rate loan at the horizon | `CallableBond` in `kurs.py` — callable at kurs 100, one model for every renteændring | ✅ Implemented |
 | Redemption of a fixed-rate kontantlån | `_FixedRateRedemption` — obligationsrestgæld × kurs | ✅ Implemented |
-| Tax on the kursgevinst of a fixed-rate kontantlån | `_TaxRule.tax_on_gain()` | ✅ Implemented |
-| Redemption costs of fixed-rate loans | `_FixedRateRedemption` — 1,000 kr. per loan + 0.2% kurtage when the obligationer are bought | ✅ Implemented |
+| Tax on the kursgevinst of a kontantlån | `_TaxRule.tax_on_gain()`; tax-free with `home_sold_at_horizon` on `CalculatorInput` | ✅ Implemented |
+| Redemption costs of realkredit | 1,000 kr. per loan + 0.2% kurtage when the obligationer are bought | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
-| Kursfradrag of fixed-rate and CITA loans | `_kurs_after_fradrag()` — 0.10 points | ✅ Implemented |
+| Kursfradrag of fixed-rate and CITA loans | `kurs_after_fradrag()` — 0.10 points | ✅ Implemented |
 | Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
 | Custom redemption price | `indfrielseskurs` on `LoanSpec`, not for FIXED | ✅ Implemented |
 
@@ -74,11 +74,21 @@ Some assumptions that boligregner.dk hardcodes are parameterized in this engine:
 | Tax rate | Fixed 33.6% of interest + bidrag; the reference data implies no yearly limit | `tax_rate` on `CalculatorInput` (default 0.336) up to the yearly limit, 8 points less above it |
 | Redemption price model | Scanrate OAS model with the market curve | Callable obligation on a Ho-Lee lattice with a flat curve and a volatility of 0.7 percentage points per year (`kurs.py`) |
 
-### Redemption of a fixed-rate loan
+### Redemption of a loan
 
 `indfrielse` and `indfrielseskurs` include omkostninger, as on boligregner.dk. `indfrielseskurs` is in percent of the restgæld, so it can be above 100: for a kontantlån the obligationsrestgæld is larger than the kontantrestgæld. The kurs of the obligation itself is at most 100. `indfrielsesomkostninger_after_tax` is the gebyr, the kurtage and the tax on the kursgevinst.
 
 The gain on a kontantlån is the kontantrestgæld minus the price of the obligationer. It is capital income ([kursgevinstloven § 22, stk. 3, in the guidance of the tax authority](https://info.skat.dk/data.aspx?oid=2347459)), so the engine subtracts it from the interest + bidrag of the last year. A gain above them is taxed at `tax_rate`. The real rate for positive capital income can be higher.
+
+The gain is tax-free when the borrower sells the home and redeems the loan from 6 months before to 6 months after the binding sale agreement (§ 22, stk. 3, 2. pkt.). Set `home_sold_at_horizon` for that. The default is false, because boligregner.dk always adds the tax. The law gives a buyer the same exemption, for the first redemption in that period.
+
+Every realkreditlån pays the same costs as a fixed-rate loan on boligregner.dk: a gebyr of 1,000 kr., and 0.2% kurtage when the obligationer are bought. For loans other than fixed-rate this is an assumption, because no reference case shows their costs. The price lists support it: they have one gebyr for every loan type.
+
+| Institute | Gebyr per loan | When obligationer are bought |
+|---|---|---|
+| [Realkredit Danmark, 23 September 2026](https://rd.dk/-/media/pdf/rd/sp/Privat/Prisblad-privat.pdf) | 750 kr. | 0.15% + 0.25 kurspoint |
+| [Totalkredit, 1 July 2026](https://www.totalkredit.dk/siteassets/dokumenter/privat/prisblad/prisblad--privat.pdf) | 750 kr. | 0.15% + 0.10 kurspoint |
+| boligregner.dk, fixed-rate loans | 1,000 kr. | 0.2% |
 
 ### Yearly limit for the tax deduction
 
@@ -109,13 +119,13 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 | **Kursskæring** (rate-cut fee) | Fee applied at each refinancing of variable-rate loans. No field or logic in the engine. The guide describes it as a domain concept. |
 | **Konvertering** (conversion) | Replacing an existing fixed-rate loan with a new one at a different coupon. The engine computes new loans from scratch, not conversions from an existing loan. |
 | **Omlægning** (refinancing) | Replacing an existing loan with new alternatives. Same gap as konvertering — no "existing loan" input. |
-| **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. The market preset looks it up per institute, loan type and LTV, for loans with afdrag; see `docs/market-data-sources.md`. |
-| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. The market preset sets it from a web page that changes about once per week; see `docs/market-data-sources.md`. |
+| **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. `market_terms` on a loan looks it up; see `docs/market-data-sources.md`. |
+| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. `market_terms` sets it from a web page that changes about once per week; see `docs/market-data-sources.md`. |
 | **Two-layer financing** (tolagsbelåning) | Historical (2013–2014). RO bonds are no longer used. The engine supports multi-component loans but does not model the SDO/RO split specifically. |
 | **Friværdi** (equity) | The guide computes equity as property value − remaining debt. The engine reports `restgæld` (remaining debt) but does not take property value as input for equity calculation (only for LTV split). |
-| **Exemption from tax on a kursgevinst** | A seller or buyer who redeems a kontantlån from 6 months before to 6 months after a property transfer pays no tax on the gain. The engine always adds the tax, as boligregner.dk does. |
 | **Market curve and volatility** | `kurs.py` uses a flat curve and a fixed volatility. boligregner.dk uses market data of the day. |
-| **Redemption costs of other loans** | The engine adds none for F1/F3/F5, T, CITA, CIBOR and DESTR. We have no reference values for them. |
+| **Redemption costs per institute** | Each institute has its own gebyr, kurtage and kurstillæg. The engine uses the costs of boligregner.dk for every realkreditlån. A bank loan has none. |
+| **Kurs of a flexlån between refinancings** | The engine redeems F1/F3/F5 at `indfrielseskurs`, 100 by default. That is right at a refinancing. Between two refinancings the borrower pays the market kurs. |
 | **Locking effects** (indlåsningseffekter) | When few bonds of a type are issued, investors may buy them all and charge a premium at redemption. The engine assumes fair pricing. |
 | **Property value at horizon** | boligregner.dk projects property value at the horizon date (start price × assumed change). The engine does not project property value. |
 | **Differencerente** | At par-100 redemption, a difference rate is paid. The engine does not add it. In the reference cases it is at most 891 kr. of 5.3 million (0.02%). |
@@ -123,5 +133,5 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 ## See also
 
 - [Danish Mortgage Concepts Guide](danish-mortgage-concepts.md) — domain reference
-- [Market Data](market-data-sources.md) — the market preset and its sources
+- [Market Data](market-data-sources.md) — `market_terms` and its sources
 - [Correctness Gaps](correctness-gaps.md) — remaining deviations from boligregner.dk

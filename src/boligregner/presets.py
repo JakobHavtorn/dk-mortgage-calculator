@@ -63,16 +63,14 @@ DEFAULT_TERMS: dict[LoanType, LoanTerms] = {
 }
 
 
-def build_default_preset(
-    terms: Mapping[LoanType, LoanTerms], start_date: date = date(2026, 10, 2)
-) -> CalculatorInput:
+def build_default_preset(terms: Mapping[LoanType, LoanTerms]) -> CalculatorInput:
     """Compare DESTR, F1 and a fixed-rate obligation over 30 years on these terms.
 
     Raises a ValueError if the terms do not fit the loan type.
     """
     return CalculatorInput(
         desired_provenu=Decimal(2500000),
-        start_date=start_date,
+        start_date=date(2026, 10, 2),
         horizon_years=5,
         tax_rate=Decimal("0.336"),
         alternatives=[

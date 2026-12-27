@@ -15,9 +15,11 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
 - `kurs.py` — The kurs of a callable fixed-rate obligation after a renteændring. The only place with a price model
 - `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
-- `market_data.py` — `MarketData.preset()`: the default preset with today's market terms, and the source, date and status of each term. Keeps readings in memory
-- `market_sources.py` — The web sources in one registry (`SOURCES`): download and parser for each
-- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, GET /api/market-preset, page routes
+- `market_terms.py` — A request in which a loan asks for `market_terms`: fills in the terms it leaves out, and lists them in the result with their source
+- `market_data.py` — `MarketData`: downloads a source when needed and keeps its reading in memory
+- `market_sources.py` — The web sources (`SOURCES`): download and parser for each
+- `price_lists.py` — Costs of a new loan per institute, copied from the price lists with their date
+- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `page_facts.py` — Domain facts for the page scripts, taken from `loan_types.py` and `models.py`: loan types with their form fields, belåningsgrænser, tax limits, default rate shocks
 - `templates/base.html` — Layout of both pages. It puts `FACTS`, `shared.css` and `shared.js` inline in the page (no build step)
@@ -26,7 +28,8 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
 - `tests/test_pages.py` — Tests of the rendered pages and `page_facts.py`; `tests/shared.test.mjs` tests `shared.js`
-- `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
+- `tests/test_engine.py` — Engine tests
+- `tests/reference_cases.py` — `REFERENCE_CASES`: inputs and results from boligregner.dk. Data only, for `test_engine.py` and the correctness report
 - `tests/test_presets.py` — Tests of the preset builder
 - `tests/test_market_data.py` — Tests of the market data, offline on excerpts of the pages (`tests/fixtures/`)
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
@@ -44,15 +47,15 @@ All realkredit loans fall into two classes:
 - **Obligationslån** (CITA, and FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
   `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
 
-For FIXED and CITA realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`_kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
+For FIXED and CITA realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
 
-Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
+Classification is handled by `is_kontantlaan(spec)` in `engine.py`.
 
 ### Loan types
 
 `LOAN_RULES` in `loan_types.py` holds the rules of each type. To add a type, add it to `LoanType` and `LOAN_RULES`. Do not compare `loan_type` in `models.py` or `engine.py`: read `spec.rules`.
 
-- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect the redemption price, not amortization. `_FixedRateRedemption` in `engine.py` redeems it through its obligationsrestgæld × the kurs from `kurs.py`, plus omkostninger, and for a kontantlån plus tax on the kursgevinst.
+- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect the redemption price, not amortization. `_FixedRateRedemption` in `engine.py` redeems it through its obligationsrestgæld × the kurs from `kurs.py`, plus omkostninger, and for a kontantlån plus tax on the kursgevinst, unless `home_sold_at_horizon` is set.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. A rate shock changes the rate and the payment from the first refinancing (`rate_fixed_until`), redemption at par.
 - `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_amortize()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
 - `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. Its rule converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
@@ -75,7 +78,7 @@ Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) a
 `CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. `LoanSpec` has the fields of all loan types; `LOAN_RULES` says which of them a type needs and allows. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
 
 ### Market data
-The engine and `PRESETS` never depend on market data. Market data makes `LoanTerms` and calls `build_default_preset()`; it does not change a loan. Every value has its source, date and status, and a value that is not live says why. A parser raises an error instead of guessing. Take the coupon and the kurs from the same bond. Do not download at import, in tests or when a page opens.
+The engine and `PRESETS` never depend on market data. `market_terms.py` fills in a request before the engine sees it, only for a loan with `market_terms`, and never replaces a given value. Every filled value has its source, date and status. If no source has a value, raise an error that names the field; do not use a default. A parser raises an error instead of guessing. Take the coupon and the kurs from the same bond. Do not download at import, in tests or when a page opens.
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
@@ -107,7 +110,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 - Do not modify http_server.py templates path logic (uses `Path(__file__).parent`)
 - Do not use `text-transform: uppercase` on labels (sentence case only)
 - Do not hardcode alternative count or color count — both are dynamic
-- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
+- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `is_kontantlaan(spec)` to dispatch to the par-based derivation
 - Do not treat bidrag as non-deductible for any realkredit loan type
 - Do not use `TaxDeduction.FLAT` outside comparisons with boligregner.dk; every reference case asks for it explicitly
 
@@ -115,7 +118,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 
 ### Package management
 
-This project uses `uv` with the `uv_build` backend (not hatchling/pip). The `pyproject.toml` has `[tool.uv.build-backend]` with `module-name = "boligregner"` and `module-root = "src"`. Run `make install` to set up the dev environment and pre-commit hooks.
+This project uses `uv` (not pip) with the `hatchling` backend. `hatch-vcs` takes the version from the git tags when the package is installed. To refresh it: `uv sync --extra dev --reinstall-package dk-mortgage-calculator`. Run `make install` to set up the dev environment and pre-commit hooks.
 
 ### Running the server
 
@@ -155,7 +158,7 @@ uv run python scripts/correctness_report.py
 
 Or: `make report`.
 
-Prints a table comparing engine output to the boligregner.dk reference cases defined in `REFERENCE_CASES` (in `tests/test_engine.py`). Shows absolute and relative deviation per metric. Complements the unit tests, which assert pass/fail within tolerances — the report shows the magnitude of each gap, useful when iterating on correctness.
+Prints a table comparing engine output to the boligregner.dk reference cases defined in `REFERENCE_CASES` (in `tests/reference_cases.py`). Shows absolute and relative deviation per metric. Complements the unit tests, which assert pass/fail within tolerances — the report shows the magnitude of each gap, useful when iterating on correctness.
 
 ## Documentation
 
@@ -167,14 +170,14 @@ making material changes.
 |------|--------|---------|
 | `danish-mortgage-concepts.md` | reference | Domain knowledge about the Danish mortgage system. **Not an engine reference** — describes concepts the engine may not implement. |
 | `engine-coverage.md` | active | Maps concepts from the guide to what the engine implements (✅) and does not (❌). |
-| `market-data-sources.md` | active | How the market preset works, its sources, and the sources we do not use. |
+| `market-data-sources.md` | active | How `market_terms` works, its sources, and the sources we do not use. |
 | `correctness-gaps.md` | active | Remaining deviations from boligregner.dk reference cases. |
 
 ### When to update docs
 
 - **Add or change a `LoanType` or loan feature**: change the rules in `loan_types.py`, then update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
-- **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/test_engine.py` as `REFERENCE_CASES` dicts.
-- **Add or change a market data source**: update `market-data-sources.md`.
+- **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/reference_cases.py` as `REFERENCE_CASES` dicts.
+- **Add or change a market data source or a price list**: update `market-data-sources.md`.
 - **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.
 
 ### What NOT to do with docs
@@ -189,21 +192,31 @@ making material changes.
 Use [Conventional Commits](https://www.conventionalcommits.org/) for all commit messages and PR titles:
 
 ```
-<type>: <description>
+<type>(<optional scope>)<! for a breaking change>: <description>
 ```
 
-Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `build`, `perf`, `style`.
+Types: `feat` and `fix`. Use `fix` for docs, tests and refactoring too.
 
 Examples:
 - `feat: add DESTR daily-compounding rate path`
 - `fix: clamp negative F5 rate to zero in preset builder`
-- `docs: market data sources and implementation plan`
-- `refactor: move bidragssats lookup to BidragssatsKey`
+- `fix!: calculate bidrag on the restgæld`
 
 Rules:
 - Lowercase type, imperative mood, no trailing period
-- PR title matches the commit convention (same format)
-- Squash-merge commits get the PR title as their message
+- `pr-title.yml` checks the PR title. The squash merge uses it as the commit message, and the release reads it
+
+### Releases
+
+Each merge to `main` makes a release: `release.yml` runs the tests, then semantic-release (`.releaserc.json`) creates a git tag and a GitHub release with notes. Do not create a tag or write a version by hand: the tag is the version. The server reads it from the installed package, see [Package management](#package-management).
+
+| PR title | Version |
+|---|---|
+| `fix: ...` | 0.1.0 → 0.1.1 |
+| `feat: ...` | 0.1.0 → 0.2.0 |
+| `fix!: ...`, `feat!: ...` | 0.1.0 → 0.2.0 |
+
+The project stays on 0.x, so a breaking change raises the minor version. To go to 1.0.0, remove the `breaking` rule from `.releaserc.json` in a PR with a `!` in its title.
 
 ### Diagrams
 

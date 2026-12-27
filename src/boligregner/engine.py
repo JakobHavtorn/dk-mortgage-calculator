@@ -47,8 +47,8 @@ _HUNDRED = Decimal(100)
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _DAYS_PER_YEAR = Decimal("365.25")
-# Costs to redeem a FIXED loan, as on boligregner.dk: a fee per loan (kr.), and
-# kurtage as a fraction of the kursværdi of the obligationer that are bought.
+# Costs to redeem a realkreditlån, as on boligregner.dk for FIXED: a fee per loan
+# (kr.), and kurtage as a fraction of the kursværdi of the obligationer that are bought.
 _INDFRIELSESGEBYR = Decimal(1000)
 _KURTAGE = Decimal("0.002")
 # The institute pays out the kurs of a FIXED or CITA loan minus this many points.
@@ -267,7 +267,7 @@ class _Schedule:
 # ─── Hovedstol derivation: invert kurs + costs to hit desired provenu ─
 
 
-def _is_kontantlaan(spec: LoanSpec) -> bool:
+def is_kontantlaan(spec: LoanSpec) -> bool:
     """True when amortization runs on kontantlånshovedstol (at par).
 
     Kontantlån (flexlån, T-lån, CIBOR, DESTR) amortize on the mortgage
@@ -279,7 +279,7 @@ def _is_kontantlaan(spec: LoanSpec) -> bool:
     return not spec.rules.obligationslaan or spec.coupon_rate is not None
 
 
-def _kurs_after_fradrag(spec: LoanSpec) -> Decimal:
+def kurs_after_fradrag(spec: LoanSpec) -> Decimal:
     """The kurs that the borrower gets when the loan is paid out.
 
     Only for FIXED and CITA realkredit. The rate of a flexlån or T-lån already
@@ -484,8 +484,8 @@ def _compute_component(
     limit depends on the other loans of the alternative; ``calculate()``
     applies it once it knows them all.
     """
-    kontantlaan = _is_kontantlaan(spec)
-    kurs = _kurs_after_fradrag(spec)
+    kontantlaan = is_kontantlaan(spec)
+    kurs = kurs_after_fradrag(spec)
     hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
         component_provenu,
         kurs,
@@ -580,11 +580,11 @@ class _Payoff(NamedTuple):
 
     amount: Decimal  # without omkostninger
     omkostninger: Decimal
-    kursgevinst: Decimal  # taxable
+    kursgevinst: Decimal  # taxable, unless the home is sold
 
 
 class _FixedRateRedemption:
-    """The redemption of one FIXED loan at the horizon, for any renteændring.
+    """The redemption of one FIXED realkreditlån at the horizon, for any renteændring.
 
     The borrower buys the obligationer at their kurs, or pays kurs 100, whichever
     is cheaper. For a kontantlån that is the obligationsrestgæld, not the
@@ -594,7 +594,7 @@ class _FixedRateRedemption:
     """
 
     def __init__(self, spec: LoanSpec, comp: LoanComponentResult, horizon_years: int):
-        self._kontantlaan = _is_kontantlaan(spec)
+        self._kontantlaan = is_kontantlaan(spec)
         coupon = spec.coupon_rate if spec.coupon_rate is not None else spec.rate
         per_100 = _Schedule.of(spec.model_copy(update={"rate": coupon}), _HUNDRED)
         # Not comp.obligationshovedstol: that is rounded up to 1,000 kr.
@@ -628,7 +628,29 @@ class _FixedRateRedemption:
 
 @dataclass(frozen=True)
 class _InputKursRedemption:
-    """The redemption of a loan at the ``indfrielseskurs`` of the input."""
+    """The redemption of a realkreditlån at the ``indfrielseskurs`` of the input.
+
+    At kurs 100 the borrower redeems without buying obligationer, as at a
+    refinancing. At another kurs the borrower buys them and pays kurtage.
+    """
+
+    kurs: Decimal
+    kontantlaan: bool
+
+    def payoff(self, restgaeld: Decimal, shock: Decimal) -> _Payoff:
+        """The payoff, with the same kurs for every renteændring."""
+        amount = restgaeld * self.kurs / _HUNDRED
+        kurtage = _ZERO if self.kurs == _HUNDRED else amount * _KURTAGE
+        kursgevinst = max(restgaeld - amount, _ZERO) if self.kontantlaan else _ZERO
+        return _Payoff(amount, _INDFRIELSESGEBYR + kurtage, kursgevinst)
+
+
+@dataclass(frozen=True)
+class _BankRedemption:
+    """The redemption of a bank loan at the ``indfrielseskurs`` of the input.
+
+    It has no obligationer, and the fee of a bank has no reference value.
+    """
 
     kurs: Decimal
 
@@ -639,11 +661,13 @@ class _InputKursRedemption:
 
 def _redemption(
     spec: LoanSpec, comp: LoanComponentResult, horizon_years: int
-) -> _FixedRateRedemption | _InputKursRedemption:
+) -> _FixedRateRedemption | _InputKursRedemption | _BankRedemption:
     """How the borrower redeems this loan. Build it once for all renteændringer."""
+    if spec.component == LoanComponent.BANK:
+        return _BankRedemption(spec.indfrielseskurs)
     if spec.rules.fixed_rate:
         return _FixedRateRedemption(spec, comp, horizon_years)
-    return _InputKursRedemption(spec.indfrielseskurs)
+    return _InputKursRedemption(spec.indfrielseskurs, is_kontantlaan(spec))
 
 
 def _horizon_scenarios(
@@ -653,10 +677,12 @@ def _horizon_scenarios(
     rate_shocks: list[Decimal],
     total_provenu: Decimal,
     start: date,
+    home_sold: bool,
 ) -> list[ScenarioRow]:
     """For each rate shock: the payments up to the horizon and the payoff there.
 
     Each loan keeps its rate until its first rate change after start.
+    A kursgevinst is tax-free when the home is sold (kursgevinstloven § 22, stk. 3).
     """
     # At the original rate, so the same for all shocks.
     ydelse_start = sum((comp.monthly_ydelse_after_tax for _, comp in components), _ZERO)
@@ -699,10 +725,11 @@ def _horizon_scenarios(
                 )
             )
 
-        # The loans are redeemed in the last year, so the gain belongs there.
-        kursgevinst = sum((p.kursgevinst for p in payoffs), _ZERO)
         omkostninger = sum((p.omkostninger for p in payoffs), _ZERO)
-        omkostninger += tax.tax_on_gain(kursgevinst, deductible)
+        if not home_sold:
+            # The loans are redeemed in the last year, so the gain belongs there.
+            kursgevinst = sum((p.kursgevinst for p in payoffs), _ZERO)
+            omkostninger += tax.tax_on_gain(kursgevinst, deductible)
         indfrielse_total = sum((p.amount for p in payoffs), omkostninger)
 
         ydelse_total = rente_total + afdrag_total
@@ -751,22 +778,21 @@ def _apply_tax_rule(
 # ─── LTV-based realkredit/banklån split ─────────────────────────────
 
 
-def _ltv_shares(
+def provenu_shares(
     input: CalculatorInput,
     components: list[LoanSpec],
-) -> list[Decimal] | None:
-    """Compute per-component provenu shares from the LTV bracket.
+) -> list[Decimal]:
+    """The part of the provenu that each loan of an alternative funds.
 
     When the user provides ejendomsværdi + ejendomstype, the total
     realkredit provenu is capped at ``ejendomsværdi × LTV%`` and the
     banklån covers the remainder.  Among multiple realkredit components
     the original ``provenu_share`` ratios are preserved (scaled to fit
-    the cap).  Returns ``None`` when no LTV info is given, signalling
-    the caller to use the manual ``provenu_share`` values on each spec.
+    the cap).  Without LTV info these are the ``provenu_share`` values.
     """
     max_realkredit_provenu = input.max_realkredit_provenu
     if max_realkredit_provenu is None or input.desired_provenu <= _ZERO:
-        return None
+        return [spec.provenu_share for spec in components]
 
     realkredit_cap = min(max_realkredit_provenu / input.desired_provenu, _ONE)
 
@@ -846,15 +872,14 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
     alt_summaries: list[AlternativeSummary] = []
     for alt in input.alternatives:
         comp_results: list[tuple[int, LoanSpec, LoanComponentResult]] = []
-        ltv_shares = _ltv_shares(input, alt.components)
+        shares = provenu_shares(input, alt.components)
         # Two-pass: compute realkredit first, then bank as residual if par cap fired
         realkredit_kontant = _ZERO
         any_par_capped = False
         for i, spec in enumerate(alt.components):
             if spec.component != LoanComponent.REALKREDIT:
                 continue
-            share = ltv_shares[i] if ltv_shares is not None else spec.provenu_share
-            comp_provenu = input.desired_provenu * share
+            comp_provenu = input.desired_provenu * shares[i]
             comp = _compute_component(spec, comp_provenu, input.tax_rate)
             comp_results.append((i, spec, comp))
             realkredit_kontant += comp.kontant
@@ -870,8 +895,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                     spec.provenu_share / total_bank_share
                 )
             else:
-                share = ltv_shares[i] if ltv_shares is not None else spec.provenu_share
-                bank_provenu = input.desired_provenu * share
+                bank_provenu = input.desired_provenu * shares[i]
             comp_results.append(
                 (i, spec, _compute_component(spec, bank_provenu, input.tax_rate))
             )
@@ -931,6 +955,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                     input.rate_shocks,
                     input.desired_provenu,
                     input.start_date,
+                    input.home_sold_at_horizon,
                 ),
                 years=_amortization_years(comp_results, tax),
             )

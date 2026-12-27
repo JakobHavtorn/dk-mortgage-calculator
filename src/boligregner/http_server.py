@@ -6,24 +6,26 @@ HTML results renderer (matching boligregner.dk's URL structure).
 
 from __future__ import annotations
 
+from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from .engine import calculate
-from .market_data import MarketData, MarketPreset
-from .market_sources import MarketQuery
-from .models import CalculatorInput, CalculatorResult
+from .market_data import MarketData, SourceUnavailable
+from .market_terms import (
+    CalculationRequest,
+    CalculationResponse,
+    calculate_request,
+)
 from .page_facts import page_facts
 from .presets import PRESETS
 
 app = FastAPI(
     title="dk-mortgage-calculator",
     description="Open-source Danish realkredit mortgage calculator",
-    version="0.1.0",
+    version=version("dk-mortgage-calculator"),
 )
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
@@ -33,13 +35,15 @@ templates.env.globals["page_facts"] = page_facts()
 market_data = MarketData()
 
 
-@app.post("/api/calculate", response_model=CalculatorResult)
-def api_calculate(input: CalculatorInput) -> CalculatorResult:
-    """Accept a CalculatorInput body and return the computed CalculatorResult."""
+@app.post("/api/calculate", response_model=CalculationResponse)
+def api_calculate(request: CalculationRequest) -> CalculationResponse:
+    """Calculate a CalculatorInput. A loan with `market_terms` gets today's terms."""
     try:
-        return calculate(input)
+        return calculate_request(request, market_data)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except SourceUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
 
 
 @app.get("/api/presets")
@@ -58,12 +62,6 @@ def api_preset(name: str) -> dict:
     if name not in PRESETS:
         raise HTTPException(status_code=404, detail=f"Unknown preset '{name}'")
     return PRESETS[name].model_dump(mode="json")
-
-
-@app.get("/api/market-preset", response_model=MarketPreset)
-def api_market_preset(query: Annotated[MarketQuery, Query()]) -> MarketPreset:
-    """Return the default preset on market terms, with the source of each term."""
-    return market_data.preset(query)
 
 
 @app.get("/", response_class=HTMLResponse)

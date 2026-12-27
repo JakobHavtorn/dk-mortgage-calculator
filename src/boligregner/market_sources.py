@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
@@ -21,9 +21,6 @@ from html.parser import HTMLParser
 from typing import Any
 from urllib.request import Request, urlopen
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from .engine import KURSFRADRAG
 from .models import LoanType
 
 _USER_AGENT = "mortgage-calculator/1.0"
@@ -32,7 +29,7 @@ _MAX_BYTES = 5_000_000
 
 
 class Institute(str, Enum):
-    """The institutes whose bidragssatser we know."""
+    """The institutes that lend against a home in Denmark."""
 
     JYSKE = "jyske"
     NORDEA = "nordea"
@@ -40,55 +37,25 @@ class Institute(str, Enum):
     RD = "rd"
 
 
-class MarketQuery(BaseModel):
-    """What the terms depend on, apart from the market."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    institute: Institute = Field(
-        default=Institute.NORDEA,
-        description="The institute that sets the bidragssats. The other terms do not "
-        "depend on it: the obligation is always from Nordea, and the F1 rate from "
-        "Realkredit Danmark.",
-    )
-    ltv: Decimal = Field(
-        default=Decimal("0.8"),
-        gt=0,
-        le=Decimal("0.8"),
-        description="Loan-to-value (belåningsgrad): the realkredit loan as a fraction "
-        "of the property value. The bidragssats rises with it.",
-    )
-
-
 @dataclass(frozen=True)
 class Reading:
     """What a source said.
 
     `as_of` is the date that the source gives for its numbers, or None if it gives
-    none. An F1 rate can have a date in the future: the date it applies from.
+    none. A rate can have a date in the future: the date it applies from.
     """
 
     data: Any
     as_of: date | None
 
 
-# The value of each term, as in `LoanTerms`.
-Terms = Mapping[tuple[LoanType, str], Decimal]
-
-
 @dataclass(frozen=True)
 class Source:
-    """One web source, and the terms it gives.
-
-    `provides` names the terms, also when the source fails. `terms` makes their
-    values from the data of a `Reading`.
-    """
+    """One web source: where it is, and the function that downloads and reads it."""
 
     name: str
     url: str
-    provides: tuple[tuple[LoanType, str], ...]
     fetch: Callable[[], Reading]
-    terms: Callable[[Any, MarketQuery], Terms]
 
 
 # ─── DESTR: Danmarks Statistik ───────────────────────────────────────
@@ -126,26 +93,84 @@ def parse_destr(csv_text: str) -> Reading:
     return Reading(_percentage(rates[newest], lowest=-5), newest)
 
 
-# ─── F1: Realkredit Danmark ──────────────────────────────────────────
+# ─── F1, F3 and F5: Realkredit Danmark ───────────────────────────────
 
-_RD_PAGE = "https://rd.dk/laantyper/flexlaan-k/renteudvikling"
+_FLEX_PAGE = "https://rd.dk/laantyper/flexlaan-k/renteudvikling"
+
+# Kontantlånsrente per loan type, with afdrag (True) and without.
+FlexRates = dict[tuple[LoanType, bool], Decimal]
 
 
-def _fetch_f1() -> Reading:
-    return parse_f1(_download(_RD_PAGE))
+def _fetch_flex_rates() -> Reading:
+    return parse_flex_rates(_download(_FLEX_PAGE))
 
 
-def parse_f1(html: str) -> Reading:
-    """The F1 kontantlånsrente of the newest refinancing date, with afdrag.
+def parse_flex_rates(html: str) -> Reading:
+    """The kontantlånsrenter of the newest refinancing date.
 
-    The first table is for loans in DKK, with the newest date first. A later table
+    The first tables are for loans in DKK, with the newest date first. A later table
     has the same columns for EUR.
     """
-    header, newest = _find_table(_tables(html), "Ref. dato", "F1 - Med afdrag").rows[:2]
-    row = dict(zip(header, newest, strict=True))
-    month, year = _match(r"(\w{3})-(\d\d)", row["Ref. dato"])
+    tables = _tables(html)
+    rates: FlexRates = {}
+    dates = set()
+    for with_afdrag, suffix in ((True, "Med afdrag"), (False, "Uden afdrag")):
+        columns = {
+            t: f"{t.value.upper()} - {suffix}"
+            for t in (LoanType.F1, LoanType.F3, LoanType.F5)
+        }
+        header, newest = _find_table(tables, "Ref. dato", *columns.values()).rows[:2]
+        row = dict(zip(header, newest, strict=True))
+        month, year = _match(r"(\w{3})-(\d\d)", row["Ref. dato"])
+        dates.add(date(2000 + int(year), _month(month), 1))
+        for loan_type, column in columns.items():
+            rates[loan_type, with_afdrag] = _percentage(row[column])
+    if len(dates) != 1:
+        raise ValueError("the rates with and without afdrag have different dates")
+    return Reading(rates, dates.pop())
+
+
+# ─── CITA: Realkredit Danmark ────────────────────────────────────────
+
+_FLEXKORT_PAGE = "https://rd.dk/laantyper/flexkort/renteudvikling"
+
+
+@dataclass(frozen=True)
+class CitaLoan:
+    """The kuponrente of a loan on 6-month CITA, and the rentetillæg in it."""
+
+    coupon: Decimal
+    margin: Decimal
+
+
+def _fetch_flexkort() -> Reading:
+    return parse_flexkort(_download(_FLEXKORT_PAGE))
+
+
+def parse_flexkort(html: str) -> Reading:
+    """The bond that is open for new loans, at its newest fixing.
+
+    The table has a column per bond, and a row per fixing with the newest first.
+    """
+    rows = {row[0]: row[1:] for row in _find_table(_tables(html), "Årgang").rows if row}
+    is_open = [i for i, text in enumerate(rows["Åbent for tilbud"]) if text == "Ja"]
+    if len(is_open) != 1:
+        raise ValueError(f"{len(is_open)} bonds are open for new loans, not 1")
+    (column,) = is_open
+    fixings = {
+        date(int(day[6:]), int(day[3:5]), int(day[:2])): values[column].strip("()")
+        for day, values in rows.items()
+        if re.fullmatch(r"\d\d-\d\d-\d{4}", day) and values[column]
+    }
+    if not fixings:
+        raise ValueError("no fixing for the bond that is open")
+    newest = max(fixings)
     return Reading(
-        _percentage(row["F1 - Med afdrag"]), date(2000 + int(year), _month(month), 1)
+        CitaLoan(
+            coupon=_percentage(fixings[newest], lowest=-5),
+            margin=_percentage(rows["Rentetillæg"][column], lowest=-5),
+        ),
+        newest,
     )
 
 
@@ -164,31 +189,39 @@ class Obligation:
     The kurs is the one on the page, after the kursfradrag.
     """
 
+    maturity_years: int
+    interest_only_years: int
     coupon: Decimal
     kurs: Decimal
 
 
-def _fetch_obligation() -> Reading:
-    return parse_obligation(_download(_NORDEA_PAGE))
+def _fetch_obligations() -> Reading:
+    return parse_obligations(_download(_NORDEA_PAGE))
 
 
-def parse_obligation(html: str) -> Reading:
-    """The 30-year obligation with afdrag: coupon and kurs from the same row."""
+def parse_obligations(html: str) -> Reading:
+    """The fixed-rate obligationer: coupon and kurs of each from the same row."""
     header, *rows = _find_table(_tables(html), "Lån", "Kuponrente", "Kurs").rows
-    loans = [dict(zip(header, row, strict=True)) for row in rows]
-    loan = next((x for x in loans if x["Lån"] == "30-årigt Obligationslån"), None)
-    if loan is None:
-        raise ValueError("no 30-year obligation")
+    obligations = []
+    for row in rows:
+        loan = dict(zip(header, row, strict=True))
+        years, afdragsfri = _match(
+            r"(\d+)-årigt Obligationslån(?: Frihed(\d+))?", loan["Lån"]
+        )
+        obligations.append(
+            Obligation(
+                maturity_years=int(years),
+                interest_only_years=int(afdragsfri or 0),
+                coupon=_percentage(loan["Kuponrente"]),
+                kurs=_number(loan["Kurs"], lowest=50, highest=110),
+            )
+        )
+    if not obligations:
+        raise ValueError("no obligation")
     day, month, year = re.search(
         r"Kurser og beregninger pr\. (\d+)\. (\w+) (\d{4})", html
     ).groups()
-    return Reading(
-        Obligation(
-            coupon=_percentage(loan["Kuponrente"]),
-            kurs=_number(loan["Kurs"], lowest=50, highest=110),
-        ),
-        date(int(year), _month(month), int(day)),
-    )
+    return Reading(obligations, date(int(year), _month(month), int(day)))
 
 
 # ─── Bidragssatser: Mybanker ─────────────────────────────────────────
@@ -202,14 +235,16 @@ _INSTITUTE_HEADINGS = {
     Institute.RD: "Realkredit Danmark",
 }
 
-# The column of each loan type. Every institute has its own names. The last pattern
-# has the loans on a short reference rate: Mybanker puts these four in one column of
-# its overview. We use them for DESTR, because no source has a DESTR column.
+# The column of each loan type. Every institute has its own names.
 _BIDRAG_COLUMNS = {
     LoanType.FIXED: r"Fastforrentet lån",
     LoanType.F1: r"Flekslån F1(-F2)?",
-    LoanType.DESTR: r"F-kort|Flekskort|Jyske Frihed|.*& Kort Rente",
+    LoanType.F3: r"Flekslån F(2-F4|3(-F4)?)",
+    LoanType.F5: r"Flekslån F5(-F\d+)?( & Kort Rente)?",
+    LoanType.CITA: r"F-kort|Flekskort|.*& Kort Rente",
 }
+# Jyske Realkredit has no CITA loan for private homes.
+_NOT_OFFERED = {(Institute.JYSKE, LoanType.CITA)}
 
 # The part of the property value that each row covers.
 _LTV_BANDS = {
@@ -218,8 +253,9 @@ _LTV_BANDS = {
     "Over 60%": (Decimal("0.6"), Decimal("0.8")),
 }
 
-# Bidragssats per LTV band, in the order of _LTV_BANDS.
-BidragssatsTable = dict[tuple[Institute, LoanType], list[Decimal]]
+# Bidragssats per LTV band, in the order of _LTV_BANDS. The key has True for a loan
+# with afdrag.
+BidragssatsTable = dict[tuple[Institute, LoanType, bool], list[Decimal]]
 
 
 def _fetch_bidragssatser() -> Reading:
@@ -227,7 +263,7 @@ def _fetch_bidragssatser() -> Reading:
 
 
 def parse_bidragssatser(html: str) -> Reading:
-    """The bidragssatser of all institutes, for loans with afdrag.
+    """The bidragssatser of all institutes, for private homes.
 
     Each institute has a table. Its first row has a name per loan type, its second
     row has "Med afdrag" and "Uden afdrag" under each name.
@@ -245,70 +281,51 @@ def parse_bidragssatser(html: str) -> Reading:
         if [band[0] for band in bands] != list(_LTV_BANDS):
             raise ValueError(f"unknown LTV bands for {heading}")
         for loan_type, pattern in _BIDRAG_COLUMNS.items():
-            columns = [
-                index
-                for index, name in enumerate(names, start=1)
-                if re.fullmatch(pattern, name) and afdrag[index] == "Med afdrag"
-            ]
-            if len(columns) != 1:
-                raise ValueError(f"no single {loan_type.value} column for {heading}")
-            bidragssatser[institute, loan_type] = [
-                _percentage(band[columns[0]], highest=5) for band in bands
-            ]
+            if (institute, loan_type) in _NOT_OFFERED:
+                continue
+            for with_afdrag in (True, False):
+                suffix = "Med afdrag" if with_afdrag else "Uden afdrag"
+                columns = [
+                    index
+                    for index, name in enumerate(names, start=1)
+                    if re.fullmatch(pattern, name) and afdrag[index] == suffix
+                ]
+                if len(columns) != 1:
+                    raise ValueError(
+                        f"no single {loan_type.value} column for {heading}"
+                    )
+                bidragssatser[institute, loan_type, with_afdrag] = [
+                    _percentage(band[columns[0]], highest=5) for band in bands
+                ]
     return Reading(bidragssatser, as_of=None)
 
 
-def average_bidragssats(per_band: list[Decimal], ltv: Decimal) -> Decimal:
-    """The bidragssats of the whole loan: the average of the bands that it covers."""
+def average_bidragssats(
+    per_band: list[Decimal], bottom: Decimal, top: Decimal
+) -> Decimal:
+    """The bidragssats of a loan that covers this part of the property value."""
     bidrag = sum(
-        sats * max(Decimal(0), min(ltv, top) - bottom)
-        for sats, (bottom, top) in zip(per_band, _LTV_BANDS.values(), strict=True)
+        sats * max(Decimal(0), min(top, band_top) - max(bottom, band_bottom))
+        for sats, (band_bottom, band_top) in zip(
+            per_band, _LTV_BANDS.values(), strict=True
+        )
     )
-    return (bidrag / ltv).quantize(Decimal("0.000001"), ROUND_HALF_UP)
+    return (bidrag / (top - bottom)).quantize(Decimal("0.000001"), ROUND_HALF_UP)
 
 
 # ─── The sources ─────────────────────────────────────────────────────
 
-SOURCES = (
-    Source(
-        name="Danmarks Statistik, DNRENTD",
-        url="https://www.statistikbanken.dk/DNRENTD",
-        provides=((LoanType.DESTR, "reference_rate"),),
-        fetch=_fetch_destr,
-        terms=lambda rate, _: {(LoanType.DESTR, "reference_rate"): rate},
-    ),
-    Source(
-        name="Realkredit Danmark, FlexLån K",
-        url=_RD_PAGE,
-        provides=((LoanType.F1, "rate"),),
-        fetch=_fetch_f1,
-        terms=lambda rate, _: {(LoanType.F1, "rate"): rate},
-    ),
-    Source(
-        name="Nordea, 30-årigt obligationslån",
-        url=_NORDEA_PAGE,
-        provides=((LoanType.FIXED, "rate"), (LoanType.FIXED, "kurs")),
-        fetch=_fetch_obligation,
-        terms=lambda obligation, _: {
-            (LoanType.FIXED, "rate"): obligation.coupon,
-            # Nordea shows the kurs that it pays out. The engine needs the market
-            # kurs and subtracts the kursfradrag itself.
-            (LoanType.FIXED, "kurs"): obligation.kurs + KURSFRADRAG,
-        },
-    ),
-    Source(
-        name="Mybanker, bidragssatser",
-        url=_MYBANKER_PAGE,
-        provides=tuple((loan_type, "bidragssats") for loan_type in _BIDRAG_COLUMNS),
-        fetch=_fetch_bidragssatser,
-        terms=lambda bidragssatser, query: {
-            (loan_type, "bidragssats"): average_bidragssats(
-                bidragssatser[query.institute, loan_type], query.ltv
-            )
-            for loan_type in _BIDRAG_COLUMNS
-        },
-    ),
+DESTR = Source(
+    "Danmarks Statistik, DNRENTD",
+    "https://www.statistikbanken.dk/DNRENTD",
+    _fetch_destr,
 )
+FLEX_RATES = Source("Realkredit Danmark, FlexLån K", _FLEX_PAGE, _fetch_flex_rates)
+FLEXKORT = Source("Realkredit Danmark, FlexKort", _FLEXKORT_PAGE, _fetch_flexkort)
+OBLIGATIONS = Source("Nordea, obligationslån", _NORDEA_PAGE, _fetch_obligations)
+BIDRAGSSATSER = Source("Mybanker, bidragssatser", _MYBANKER_PAGE, _fetch_bidragssatser)
+
+SOURCES = (DESTR, FLEX_RATES, FLEXKORT, OBLIGATIONS, BIDRAGSSATSER)
 
 
 # ─── Download ────────────────────────────────────────────────────────
