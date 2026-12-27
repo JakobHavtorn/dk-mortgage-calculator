@@ -40,6 +40,7 @@ def calculate_mortgage(
     ejendomsvaerdi: float | None = None,
     ejendomstype: str | None = None,
     tax_deduction: TaxDeduction | None = None,
+    home_sold_at_horizon: bool | None = None,
     include_years: bool = False,
 ) -> dict[str, Any]:
     """Calculate Danish mortgage financing alternatives with 5-year horizon
@@ -82,6 +83,9 @@ def calculate_mortgage(
         Yearly limit for ``tax_rate``: ``"one_person"`` (50,000 kr. of interest
         + bidrag, default), ``"couple"`` (100,000 kr.) or ``"flat"`` (no limit,
         as boligregner.dk appears to do). The rest gets ``tax_rate`` minus 0.08.
+    home_sold_at_horizon:
+        True when the loans are redeemed because the home is sold: a kursgevinst on
+        a kontantlån is then tax-free. Default false: it is taxed.
     include_years:
         True adds ``years`` to each alternative: rente, bidrag, afdrag, ydelse and
         restgæld for each year of the full term. It makes the result about 4 times
@@ -113,6 +117,7 @@ def calculate_mortgage(
         "horizon_years": horizon_years,
         "tax_rate": tax_rate,
         "tax_deduction": tax_deduction,
+        "home_sold_at_horizon": home_sold_at_horizon,
         "rate_shocks": rate_shocks,
         "ejendomsvaerdi": ejendomsvaerdi,
         "ejendomstype": ejendomstype,
