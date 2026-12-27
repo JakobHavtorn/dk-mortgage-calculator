@@ -154,7 +154,7 @@ uv run pytest tests/ -v
 
 - **Provenu**: The net cash the borrower wants to receive after all costs.
 - **Hovedstol**: The gross loan principal. For discount obligations, this is higher than the provenu because the bond trades below par.
-- **Kursfradrag**: The 0.10 points that a fixed-rate loan pays out below the market kurs. Enter the market kurs; the engine subtracts the fradrag.
+- **Kursfradrag**: The 0.10 points that a fixed-rate or CITA loan pays out below the market kurs. Enter the market kurs; the engine subtracts the fradrag.
 - **Kursværdi**: Hovedstol × kurs/100, with the kurs after the kursfradrag — what the loan pays out before costs.
 - **Udstedelsesomkostninger**: Issue costs as a fraction of hovedstol.
 - **Bidragssats**: Annual administration fee on the restgæld, paid on top of rente and afdrag. It falls as the loan is paid off.
