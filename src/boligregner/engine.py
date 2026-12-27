@@ -461,8 +461,8 @@ def _hovedstol_for_provenu(
     udstedelsesomkostninger_kr: Decimal | None = None,
     *,
     kontantlaan: bool = False,
-) -> tuple[Decimal, Decimal]:
-    """Given a desired net cash (provenu), derive (hovedstol, obligationshovedstol).
+) -> tuple[Decimal, Decimal, Decimal]:
+    """Derive (hovedstol, obligationshovedstol, unrounded hovedstol) from the provenu.
 
     For kontantlån (kontantlaan=True): hovedstol is derived at par (kurs=100).
         hovedstol = round_up_1000(provenu + udst.omk)
@@ -498,12 +498,8 @@ def _hovedstol_for_provenu(
             raw_hoved = desired_provenu / net_factor
         hovedstol = _qceil(raw_hoved / Decimal(1000)) * Decimal(1000)
 
-        kurs_factor = kurs / _HUNDRED
-        if kurs_factor > _ZERO:
-            raw_oblig = raw_hoved / kurs_factor
-            obligationshovedstol = _qceil(raw_oblig / Decimal(1000)) * Decimal(1000)
-        else:
-            obligationshovedstol = hovedstol  # at par when kurs=0 (shouldn't happen)
+        raw_oblig = raw_hoved / (kurs / _HUNDRED)
+        obligationshovedstol = _qceil(raw_oblig / Decimal(1000)) * Decimal(1000)
         return hovedstol, obligationshovedstol, raw_hoved
 
     if udstedelsesomkostninger_kr is not None and udstedelsesomkostninger_kr > _ZERO:
@@ -536,17 +532,15 @@ def _qceil(x: Decimal) -> Decimal:
 
 
 def _irr(
-    cashflows: list[Decimal], guess: Decimal = Decimal("0.05"), tol: int = 30
+    cashflows: list[Decimal], guess: Decimal = Decimal("0.05"), max_iterations: int = 30
 ) -> Decimal:
     """Internal rate of return via Newton's method on the NPV polynomial.
 
-    cashflows[0] is the inflow (loan disbursement, negative cost to lender
-    from borrower's perspective we treat as positive received); subsequent
-    flows are outflows (monthly payments, positive).  IRR finds r such that
-    NPV = Σ cf_i / (1+r)^i = 0.
+    cashflows[0] and the later flows have opposite signs: the borrower receives
+    the first and pays the rest. IRR finds r such that NPV = Σ cf_i / (1+r)^i = 0.
     """
     r = guess
-    for _ in range(tol):
+    for _ in range(max_iterations):
         npv = _ZERO
         dnpv = _ZERO
         for i, cf in enumerate(cashflows):
@@ -576,11 +570,12 @@ def _aap(
     """ÅOP (årlige omkostninger i procent) before tax.
 
     Build a periodic cash-flow stream: +net_disbursement at t=0,
-    −payment each period.  IRR gives periodic rate; annualize × ppy.
+    −payment each period.  IRR gives the periodic rate r; the result is the
+    effective annual rate (1 + r)^ppy − 1, as on boligregner.dk.
     net_disbursement is the actual cash received (kursværdi − omkostninger),
     which for a discount obligation is less than hovedstol.
 
-    rate_path: per-period annual effective rates.
+    rate_path: per-period nominal annual rates.
     interest_only_months: if > 0, the first N payments are interest-only.
     payment: if provided (T-lån), use this fixed payment after the
         interest-only periods.
@@ -630,7 +625,7 @@ def _aap(
             cfs.append(-(interest + principal + bidrag_charge))
 
     periodic_irr = _irr(cfs, guess=r0)
-    return periodic_irr * Decimal(ppy)
+    return (_ONE + periodic_irr) ** ppy - _ONE
 
 
 # ─── Tax deduction (rentefradrag) ────────────────────────────────────
@@ -1213,6 +1208,16 @@ def _amortization_years(
     return years
 
 
+def _horizon_date(start: date, horizon_years: int) -> date:
+    """The last day of the horizon: the day before the anniversary of the start."""
+    year = start.year + horizon_years
+    try:
+        anniversary = start.replace(year=year)
+    except ValueError:  # 29 February in a year that is not a leap year
+        anniversary = date(year, 3, 1)
+    return anniversary - timedelta(days=1)
+
+
 # ─── The interface: calculate() ─────────────────────────────────────
 
 
@@ -1224,11 +1229,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
     horizon, periodeomkostning) is hidden inside.
     """
     horizon_years = input.horizon_years
-    horizon_date = date(
-        input.start_date.year + input.horizon_years,
-        input.start_date.month,
-        input.start_date.day,
-    ) - timedelta(days=1)
+    horizon_date = _horizon_date(input.start_date, horizon_years)
 
     tax = _TaxRule.from_input(input)
     alt_summaries: list[AlternativeSummary] = []

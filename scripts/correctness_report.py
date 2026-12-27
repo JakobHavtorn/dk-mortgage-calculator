@@ -25,7 +25,6 @@ from boligregner.engine import calculate  # noqa: E402
 from boligregner.models import LoanType  # noqa: E402
 from tests.test_engine import (  # noqa: E402
     REFERENCE_CASES,
-    _effective_aap,
     _horizon_row,
 )
 
@@ -147,7 +146,7 @@ def _rows_for_case(case: dict) -> list[Row]:
         )
 
     if "aap" in exp:
-        actual = _effective_aap(alt, case["aap_ppy"])
+        actual = alt.aap_before_tax
         expected = exp["aap"]
         rows.append(
             (

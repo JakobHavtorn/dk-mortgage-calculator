@@ -8,8 +8,8 @@ Exposes two things to an MCP client:
   as JSON.
 * ``boligregner://presets`` — a resource listing the available preset names.
 
-The server is built with the ``mcp`` 2.x SDK (``MCPServer``, formerly
-``FastMCP``).  Run it over stdio via :mod:`boligregner.mcp_cli`.
+The server is built with the ``mcp`` 2.x SDK (``MCPServer``).
+Run it over stdio via :mod:`boligregner.mcp_cli`.
 """
 
 from __future__ import annotations
