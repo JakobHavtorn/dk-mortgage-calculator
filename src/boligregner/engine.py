@@ -445,9 +445,9 @@ def _is_kontantlaan(spec: LoanSpec) -> bool:
 
     Kontantlån (flexlån, T-lån, CIBOR, DESTR) amortize on the mortgage
     amount (provenu + udst.omk). CITA is an obligationslån, as on boligregner.dk;
-    no reference case shows which one CIBOR and DESTR are. A FIXED bond with coupon_rate set (deep-discount
-    refinance) also uses the kontantlån path — the borrower amortizes on the cash
-    received, not the bond face value.
+    no reference case shows which one CIBOR and DESTR are. A FIXED bond with
+    coupon_rate set (deep-discount refinance) also uses the kontantlån path — the
+    borrower amortizes on the cash received, not the bond face value.
     """
     if spec.loan_type in (
         LoanType.F1,
