@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boligregner — alternativ</title>
+<title>dk-mortgage-calculator — alternativ</title>
 <style>
 :root {
   --navy: #00457B;
@@ -187,6 +187,17 @@ td.num { font-variant-numeric: tabular-nums; }
   font-size: 14px;
 }
 
+/* Notice */
+.notice {
+  padding: 16px 20px;
+  background: var(--navy-tint);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--navy);
+  border-radius: var(--radius);
+  margin-bottom: 16px;
+  font-size: 14px;
+}
+
 /* Loading spinner */
 .loading {
   display: flex;
@@ -207,7 +218,7 @@ td.num { font-variant-numeric: tabular-nums; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-/* Amortization schedule table — compact */
+/* Yearly table — compact */
 .sched-table table { font-size: 12px; }
 .sched-table th, .sched-table td { padding: 6px 12px; }
 .sched-wrap {
@@ -233,6 +244,7 @@ button.primary:hover { background: var(--navy-dark); box-shadow: var(--shadow-lg
 button.primary:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(0,69,123,0.3); }
 button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 
+.tax-note { font-size: 13px; color: var(--muted); margin: 8px 0 24px; }
 .csv-wrap { margin: 8px 0 24px; }
 
 .disclaimer {
@@ -259,7 +271,7 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 <body>
 <div class="container">
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;flex-wrap:wrap;gap:12px">
-<a href="/resultater/beregning" class="back-link">← Tilbage til oversigt</a>
+<a href="/resultater/beregning" class="back-link" id="back-link">← Tilbage til oversigt</a>
 <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Skift lys/mørkt tema">
 <svg class="icon-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
 <svg class="icon-sun" viewBox="0 0 24 24"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h3c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm15 0h3c.55 0 1-.45 1-1s-.45-1-1-1h-3c-.55 0-1 .45-1 1s.45 1 1 1zM12 2c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1s-1-.45-1-1V3c0-.55.45-1 1-1zm0 15c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1s-1-.45-1-1v-3c0-.55.45-1 1-1zM5.64 5.64c.39-.39.39-1.02 0-1.41L4.22 2.81c-.39-.39-1.02-.39-1.41 0s-.39 1.02 0 1.41l1.42 1.42c.39.39 1.02.39 1.41 0zm12.73 12.73c.39-.39.39-1.02 0-1.41l-1.42-1.42c-.39-.39-1.02-.39-1.41 0s-.39 1.02 0 1.41l1.42 1.42c.39.39 1.02.39 1.41 0zm-12.73 0c.39.39 1.02.39 1.41 0l1.42-1.42c.39-.39.39-1.02 0-1.41s-1.02-.39-1.41 0l-1.42 1.42c-.39.39-.39 1.02 0 1.41zM18.36 5.64c.39.39 1.02.39 1.41 0l1.42-1.42c.39-.39.39-1.02 0-1.41s-1.02-.39-1.41 0l-1.42 1.42c-.39.39-.39 1.02 0 1.41z"/></svg>
@@ -268,6 +280,8 @@ button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
 </div>
 
 <div id="error" class="error" style="display:none"></div>
+
+<div id="example-notice" class="notice" style="display:none">Siden viser standardeksemplet, ikke din egen beregning. Vælg et alternativ i oversigten for at se dine egne tal.</div>
 
 <div id="content">
 <div class="loading"><div class="spinner"></div>Henter beregning…</div>
@@ -321,11 +335,30 @@ const ALT_INDEX = {{ alt_index }};
 const ALT_COLORS = ['navy', 'cyan', 'lime', 'amber', 'purple'];
 
 let currentInput = null;
+let displayedYears = [];
 
 function escapeHtml(s) {
   const div = document.createElement('div');
   div.textContent = String(s);
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;');
+}
+
+// ── Calculation in the URL fragment ──
+// The browser never sends the fragment to the server.
+/** Return the CalculatorInput in the URL, or null if there is none. Throws if it is unreadable. */
+function calculationFromUrl() {
+  const json = new URLSearchParams(location.hash.slice(1)).get('beregning');
+  if (json === null) return null;
+  let input = null;
+  try { input = JSON.parse(json); } catch (e) { /* reported below */ }
+  if (!Array.isArray(input?.alternatives)) throw new Error('Beregningen i linket kan ikke læses.');
+  return input;
+}
+window.addEventListener('hashchange', () => location.reload());
+/** Return the request body for the API: the CalculatorInput without the fields that only the form uses. */
+function requestBody(input) {
+  const {_property_value, _savings, ...calculatorInput} = input;
+  return JSON.stringify(calculatorInput);
 }
 
 function showError(msg) {
@@ -337,48 +370,80 @@ function showError(msg) {
 
 // ── Number formatting ──
 function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
+/** Return a rate change with its sign, for example +0,5%. */
+function fmtShock(v) {
+  const n = Number(v) * 100;
+  return (n >= 0 ? '+' : '') + n.toLocaleString('da-DK', {maximumFractionDigits: 2}) + '%';
+}
 function fmtPct(v) { return (Number(v)*100).toFixed(2).replace('.', ',') + '%'; }
+
+// ── Tax rule used for the after-tax results ──
+const TAX_NOTES = {
+  one_person: 'Efter skat: én person, med lavere skatteprocent af rente og bidrag over 50.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
+  couple: 'Efter skat: ægtepar, med lavere skatteprocent af rente og bidrag over 100.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
+  flat: 'Efter skat: flad skatteprocent af al rente og bidrag, som boligregner.dk ser ud til at bruge. Skattereglerne giver mindre for større lån.',
+};
+function taxNote(result) { return '<p class="tax-note">' + escapeHtml(TAX_NOTES[result.tax_deduction]) + '</p>'; }
+
+async function loadDefaultExample() {
+  const resp = await fetch('/api/presets/default');
+  if (!resp.ok) throw new Error('Kunne ikke hente preset: ' + resp.status);
+  document.getElementById('example-notice').style.display = 'block';
+  return resp.json();
+}
+
+/** Return the message for a failed API response. Validation errors have a list as detail. */
+async function apiErrorMessage(resp) {
+  const err = await resp.json().catch(() => ({}));
+  if (Array.isArray(err.detail)) return 'Beregningen i linket er ugyldig.';
+  return err.detail || ('HTTP ' + resp.status);
+}
 
 async function loadData() {
   try {
-    const presetResp = await fetch('/api/presets/default');
-    if (!presetResp.ok) throw new Error('Kunne ikke hente preset: ' + presetResp.status);
-    currentInput = await presetResp.json();
+    const linkedInput = calculationFromUrl();
+    currentInput = linkedInput || await loadDefaultExample();
 
     const calcResp = await fetch('/api/calculate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(currentInput),
+      body: requestBody(currentInput),
     });
-    if (!calcResp.ok) {
-      const err = await calcResp.json().catch(() => ({}));
-      throw new Error(err.detail || ('HTTP ' + calcResp.status));
-    }
+    if (!calcResp.ok) throw new Error(await apiErrorMessage(calcResp));
     const calcResult = await calcResp.json();
+    if (linkedInput) document.getElementById('back-link').hash = location.hash;
+    if (!calcResult.alternatives[ALT_INDEX]) throw new Error('Alternativ ' + ALT_INDEX + ' findes ikke i beregningen.');
 
-    const amortResp = await fetch('/api/amortization/' + ALT_INDEX, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(currentInput),
-    });
-    if (!amortResp.ok) {
-      const err = await amortResp.json().catch(() => ({}));
-      throw new Error(err.detail || ('HTTP ' + amortResp.status));
-    }
-    const amortSchedule = await amortResp.json();
-
-    renderPage(calcResult, amortSchedule);
+    renderPage(calcResult);
   } catch (e) {
     showError(e.message);
   }
 }
 
-function renderPage(result, sched) {
-  const alt = result.alternatives[ALT_INDEX];
-  if (!alt) {
-    showError('Alternativ ' + ALT_INDEX + ' findes ikke.');
-    return;
+const LOAN_NAMES = {realkredit: 'realkreditlån', bank: 'banklån'};
+const PAYMENT_PERIODS = {1: 'pr. år', 2: 'pr. halvår', 4: 'pr. kvartal', 12: 'pr. måned'};
+/** Return the overview rows for one loan: the amount per payment, and the ydelse after afdragsfrihed. */
+function loanPaymentRows(loan) {
+  const period = PAYMENT_PERIODS[loan.payments_per_year] || '× ' + loan.payments_per_year + ' pr. år';
+  const name = LOAN_NAMES[loan.component] || loan.component;
+  let html = row('Terminsydelse f.s., ' + name, fmtDKK(loan.terminsydelse) + ' kr. ' + period);
+  if (loan.monthly_ydelse_with_afdrag_before_tax !== null) {
+    html += row('Ydelse f.s. fra år ' + (loan.interest_only_years + 1) + ', når afdrag begynder, ' + name, fmtDKK(loan.monthly_ydelse_with_afdrag_before_tax) + ' kr./md');
   }
+  if (loan.rate_fixed_until !== null) {
+    html += row('Renten er fast til, ' + name, new Date(loan.rate_fixed_until).toLocaleDateString('da-DK'));
+  }
+  if (loan.fixed_monthly_ydelse !== null) {
+    html += row('Fast ydelse før bidrag, ' + name, fmtDKK(loan.fixed_monthly_ydelse) + ' kr./md');
+  }
+  if (loan.actual_maturity_years !== null) {
+    html += row('Løbetid, ' + name, Number(loan.actual_maturity_years).toLocaleString('da-DK') + ' år');
+  }
+  return html;
+}
+
+function renderPage(result) {
+  const alt = result.alternatives[ALT_INDEX];
   const color = ALT_COLORS[ALT_INDEX % ALT_COLORS.length];
 
   let html = '';
@@ -391,32 +456,33 @@ function renderPage(result, sched) {
   html += row('Hovedstol', fmtDKK(alt.total_hovedstol) + ' kr.');
   html += row('Gns. kurs', Number(alt.gns_kurs).toFixed(2).replace('.', ','));
   html += row('Kursværdi', fmtDKK(alt.total_kursvaerdi) + ' kr.');
-  html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostning) + ' kr.');
+  html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostninger) + ' kr.');
   html += row('Kontant', fmtDKK(alt.total_kontant) + ' kr.');
-  html += row('Ydelse f.s.', fmtDKK(alt.ydelse_before_tax) + ' kr./md');
-  html += row('Ydelse e.s.', fmtDKK(alt.ydelse_after_tax) + ' kr./md');
+  html += row('Ydelse f.s.', fmtDKK(alt.monthly_ydelse_before_tax) + ' kr./md');
+  html += row('Ydelse e.s.', fmtDKK(alt.monthly_ydelse_after_tax) + ' kr./md');
+  alt.components.forEach(c => { html += loanPaymentRows(c); });
   html += row('ÅOP f.s.', fmtPct(alt.aap_before_tax));
   html += '</tbody></table></div>';
+  html += taxNote(result);
 
   // ── Section 2: Horisontberegning ──
   const horizonYears = currentInput ? currentInput.horizon_years : 5;
-  html += '<h2>Horisontberegning efter ' + horizonYears + ' år</h2>';
-  const ha = result.horizon_analyses[ALT_INDEX];
-  if (ha) {
+  html += '<h2>Horisontberegning efter ' + escapeHtml(horizonYears) + ' år</h2>';
+  if (alt.scenarios.length) {
     html += '<div class="card"><table><thead><tr>';
-    html += '<th>Renteændring</th><th>Ydelse start</th><th>Ydelse slut</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
+    html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
-    ha.scenarios.forEach((sc) => {
-      const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
+    alt.scenarios.forEach((sc) => {
+      const shockLabel = fmtShock(sc.rate_shock);
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_slut) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.rente_and_bidrag_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.ydelse_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
-      html += '<td class="num">' + Number(sc.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
+      html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
       html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.periodeomkostning) + '</td>';
       html += '</tr>';
@@ -430,21 +496,21 @@ function renderPage(result, sched) {
   html += '<div class="sched-wrap sched-table"><table><thead><tr>';
   html += '<th>År</th><th>Restgæld</th><th>Afdrag</th><th>Rente</th><th>Ydelse</th><th>Ydelse e.s.</th>';
   html += '</tr></thead><tbody>';
-  sched.years.forEach(y => {
+  alt.years.forEach(y => {
     html += '<tr>';
     html += '<td>' + y.year + '</td>';
     html += '<td class="num">' + fmtDKK(y.restgaeld) + '</td>';
     html += '<td class="num">' + fmtDKK(y.afdrag) + '</td>';
-    html += '<td class="num">' + fmtDKK(y.rente) + '</td>';
-    html += '<td class="num">' + fmtDKK(y.ydelse) + '</td>';
-    html += '<td class="num">' + fmtDKK(y.rente_after_tax) + '</td>';
+    html += '<td class="num">' + fmtDKK(y.rente_before_tax) + '</td>';
+    html += '<td class="num">' + fmtDKK(y.ydelse_before_tax) + '</td>';
+    html += '<td class="num">' + fmtDKK(y.ydelse_after_tax) + '</td>';
     html += '</tr>';
   });
   html += '</tbody></table></div>';
 
   document.getElementById('content').innerHTML = html;
-  // Store schedule for CSV export
-  window._amortSchedule = sched;
+  // Used by the CSV export
+  displayedYears = alt.years;
 }
 
 function row(label, value) {
@@ -452,16 +518,14 @@ function row(label, value) {
 }
 
 function exportCSV() {
-  const sched = window._amortSchedule;
-  if (!sched) return;
   const headers = ['År', 'Restgæld', 'Afdrag', 'Rente', 'Ydelse', 'Ydelse efter skat'];
-  const rows = sched.years.map(y => [
+  const rows = displayedYears.map(y => [
     y.year,
     Number(y.restgaeld).toLocaleString('da-DK'),
     Number(y.afdrag).toLocaleString('da-DK'),
-    Number(y.rente).toLocaleString('da-DK'),
-    Number(y.ydelse).toLocaleString('da-DK'),
-    Number(y.rente_after_tax).toLocaleString('da-DK'),
+    Number(y.rente_before_tax).toLocaleString('da-DK'),
+    Number(y.ydelse_before_tax).toLocaleString('da-DK'),
+    Number(y.ydelse_after_tax).toLocaleString('da-DK'),
   ].join(';'));
   const csv = headers.join(';') + '\n' + rows.join('\n');
   const blob = new Blob(['\uFEFF' + csv], {type: 'text/csv;charset=utf-8'});

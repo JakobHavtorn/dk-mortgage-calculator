@@ -1,12 +1,19 @@
-# Market Data Sources for boligregner-os
+---
+status: research
+created_at: 2026-10-05
+last_updated: 2026-12-27
+---
+
+# Market Data Sources for dk-mortgage-calculator
 
 Research conducted 2026-10-04. All sources verified with live data pulls.
 
 ## Summary
 
-The calculator currently hardcodes interest rates, bidragssatser, bond prices, issue costs, and the
-bank rate in `engine.py` PRESETS. This document identifies open-access sources that can replace
-those hardcoded values.
+The calculator currently hardcodes interest rates, bidragssatser, bond prices, issue costs, and reference
+rates in `presets.py` (`DEFAULT_TERMS`). This document identifies open-access sources that can replace
+those hardcoded values. The current default preset contains three realkredit-only alternatives
+(DESTR, F1, and 4% FIXED).
 
 **TL;DR — five sources cover all needs:**
 
@@ -400,9 +407,9 @@ Kort Rente:
 | Kort Rente | 2,59% | 2,61% | 3,7% | **100,01** | 2.314 |
 
 This page gives you bond prices for fixed-rate obligations (95.45, 99.70) which map directly
-to `LoanSpec.price`. The F3/F5 kurs values (93.52, 89.24) represent the underlying
+to `LoanSpec.kurs`. The F3/F5 kurs values (93.52, 89.24) represent the underlying
 obligations' market prices — relevant for understanding kursfradrag but not for
-`LoanSpec.price` on flexlån, which should remain 100 (par). Flexlån are issued and
+`LoanSpec.kurs` on flexlån, which should remain 100 (par). Flexlån are issued and
 refinanced at par; the kurs values here reflect the bond market price at the current
 rate-setting auction, not the borrower's loan price.
 
@@ -508,18 +515,16 @@ stays hardcoded — it is institute-specific and no public API publishes borrowe
 
 | Value | Code location | Current hardcoded | Best source | Per-LTV? |
 |---|---|---|---|---|
-| Bidragssats default | `engine.py:55` | 0.006 (0.6%) | Mybanker.dk (all 4 institutes) | ✅ Yes |
-| F3 realkredit rate | `engine.py:111` | 0.035 (3.5%) | RD.dk renteudvikling (2.39% Apr 2026) | No |
-| F5 realkredit rate | `engine.py:121` | 0.042 (4.2%) | RD.dk renteudvikling (2.66% Apr 2026) | No |
-| FIXED realkredit rate | `engine.py:131` | 0.04 (4.0%) | Nordea "500.000" page (coupon 4.00%) or Finans Danmark (4.49% proxy) | No |
-| FIXED bond price | `engine.py:132` | 94.52 | Nordea "500.000" page (95.45 for 4% obligation Oct 2026) | No |
-| T-lån realkredit rate | `engine.py:141` | 0.038 (3.8%) | Not sourced — T-lån is an F-loan variant (fixed ydelse, variable duration). Uses underlying flexlån rate (typically F5). `rate` is user/config input. | No |
-| Bank rate | `engine.py:113,123,133,143,154,165,177` | 0.045 (4.5%) | ECB MIR API (4.03%) | No |
-| Issue costs | `engine.py:115,125,135,145,156,167,179` | 0.0171–0.0182 | No API — institute websites only | No |
-| F1 realkredit rate | (used as bank) | — | RD.dk renteudvikling (2.27% Apr 2026) | No |
-| CIBOR 3M reference | `engine.py:168` | 0.0320 (3.20%) | Jyske Bank referencerenter (2.27% Jun 2026) | No |
-| CITA 3M reference | (not in presets) | — | Jyske Bank referencerenter (1.87% Jul 2026) | No |
-| DESTR reference | `engine.py:180` | 0.0315 (3.15%) | DST Statbank DNRENTD DESNAA (2.03% Sep 2026) | No |
+| Bidragssats default | `DEFAULT_TERMS`, `bidragssats` of each loan type | 0.006 (0.6%) | Mybanker.dk (all 4 institutes) | ✅ Yes |
+| DESTR reference_rate | `DEFAULT_TERMS[LoanType.DESTR].reference_rate` | 0.0315 (3.15%) | DST Statbank DNRENTD DESNAA (2.03% Sep 2026) | No |
+| F1 realkredit rate | `DEFAULT_TERMS[LoanType.F1].rate` | 0.036 (3.6%) | RD.dk renteudvikling (2.27% Apr 2026) | No |
+| FIXED realkredit rate | `DEFAULT_TERMS[LoanType.FIXED].rate` | 0.04 (4.0%) | Nordea "500.000" page (coupon 4.00%) or Finans Danmark (4.49% proxy) | No |
+| FIXED bond price | `DEFAULT_TERMS[LoanType.FIXED].kurs` | 94.52 | Nordea "500.000" page (95.45 for 4% obligation Oct 2026) | No |
+| Issue costs | `DEFAULT_TERMS`, `udstedelsesomkostninger_pct` of each loan type | 0.0171–0.0177 | No API — institute websites only | No |
+
+The default preset is realkredit-only (DESTR, F1, FIXED) with no bank loan. F3, F5, and T-lån
+are not in the default preset but are supported by the engine and used in reference test
+cases. The caller sets the rate of a bank loan in its `LoanSpec`.
 
 ## What cannot be sourced from any free API
 
@@ -530,11 +535,11 @@ stays hardcoded — it is institute-specific and no public API publishes borrowe
 
 | Value | Code location | Current default | Reason |
 |---|---|---|---|
-| Tax rate | `engine.py:105`, `models.py:186` | 0.336 (33.6%) | User-specific, not market data |
-| Bank share | `engine.py:114` | 0.20 (80/20 split) | User choice, not market data |
-| Rate shocks | `models.py:190` | [-2%, 0, +2%] | Analysis parameter, not market data |
-| T-lån fixed_ydelse | `engine.py:146` | 9900 | Loan-specific, not market data |
-| Maturity years | `engine.py:70` | 30 | Loan choice, not market data |
+| Tax rate | `presets.py`, `CalculatorInput.tax_rate` | 0.336 (33.6%) | User-specific, not market data |
+| Bank share | `LoanSpec.provenu_share` | 1.0 (one loan) | User choice, not market data |
+| Rate shocks | `CalculatorInput.rate_shocks` | [-2%, 0, +2%] | Analysis parameter, not market data |
+| T-lån fixed_monthly_ydelse | `LoanSpec.fixed_monthly_ydelse` | None (user must set) | Loan-specific, not market data |
+| Maturity years | `presets.py`, `LoanSpec.maturity_years` | 30 | Loan choice, not market data |
 
 ---
 

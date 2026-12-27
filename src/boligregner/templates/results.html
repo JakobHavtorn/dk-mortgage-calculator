@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boligregner — realkredit beregner</title>
+<title>dk-mortgage-calculator — realkredit beregner</title>
 <style>
 :root {
   --navy: #00457B;
@@ -197,10 +197,12 @@ tr.cheapest:hover { background: var(--cheapest-hover); }
 
 /* Clickable alternative rows */
 tr.alt-row { cursor: pointer; }
+tr.alt-row a { color: inherit; text-decoration: none; }
+tr.alt-row a:hover, tr.alt-row a:focus-visible { text-decoration: underline; }
 tr.alt-row:hover { background: var(--row-hover); }
 tr.alt-row.cheapest:hover { background: var(--cheapest-hover); }
 
-/* Billigst badge */
+/* Laveste ydelse badge */
 .badge {
   display: inline-block;
   font-size: 10px;
@@ -346,6 +348,7 @@ form h3::before {
 .issue-cost-input { width: 160px; }
 
 /* Alt block */
+.tax-note { font-size: 13px; color: var(--muted); margin: 8px 0 24px; }
 .ltv-info { font-size: 0.85em; color: var(--muted); padding: 4px 0; }
 .alt-block {
   border: 1px solid var(--border);
@@ -555,19 +558,16 @@ svg.chart { display: block; width: 100%; height: auto; }
 .bar-navy { fill: var(--navy); }
 .bar-cyan { fill: var(--cyan); }
 .bar-lime { fill: var(--lime); }
-.bar-navy-light { fill: var(--navy); opacity: 0.5; }
-.bar-cyan-light { fill: var(--cyan); opacity: 0.5; }
-.bar-lime-light { fill: var(--lime); opacity: 0.5; }
-.bar-navy-dark { fill: var(--navy); opacity: 0.8; }
-.bar-cyan-dark { fill: var(--cyan); opacity: 0.8; }
-.bar-lime-dark { fill: var(--lime); opacity: 0.8; }
+.bar-amber { fill: #F59E0B; }
+.bar-purple { fill: #8B5CF6; }
 .line-navy { stroke: var(--navy); stroke-width: 2.5; fill: none; }
 .line-cyan { stroke: var(--cyan); stroke-width: 2.5; fill: none; }
 .line-lime { stroke: var(--lime); stroke-width: 2.5; fill: none; }
 .axis-line { stroke: var(--border); stroke-width: 1; }
+.zero-line { stroke: var(--zero-line); stroke-width: 1; }
 .axis-text { font-size: 10px; fill: var(--muted); }
 .axis-text-bold { font-size: 10px; fill: var(--text); font-weight: 600; }
-.chart-billigst-label { font-size: 9px; font-weight: 700; fill: var(--navy); }
+.chart-billigst-label { font-size: 9px; font-weight: 700; fill: var(--navy); stroke: var(--surface); stroke-width: 3; paint-order: stroke; }
 
 /* Changed-value flash */
 @keyframes flash-down {
@@ -587,7 +587,7 @@ td.flash-down.cheapest, td.flash-up.cheapest { animation-duration: 1s; }
   body { background: #fff; font-size: 11px; }
   .container { max-width: 100%; padding: 0; }
   body::before {
-    content: "Boligregner — sammenligning af lånemuligheder";
+    content: "dk-mortgage-calculator — sammenligning af lånemuligheder";
     display: block;
     font-size: 18px;
     font-weight: 700;
@@ -610,7 +610,7 @@ td.flash-down.cheapest, td.flash-up.cheapest { animation-duration: 1s; }
 <div class="container">
 <div class="header-row">
 <div>
-<h1>Boligregner</h1>
+<h1>dk-mortgage-calculator</h1>
 <p class="subtitle">Realkredit beregner — sammenlign lånemuligheder med 5-års horisont</p>
 </div>
 <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Skift lys/mørkt tema">
@@ -631,10 +631,11 @@ td.flash-down.cheapest, td.flash-up.cheapest { animation-duration: 1s; }
 <form id="input-form">
 <h3>Indstillinger</h3>
 <div class="form-row">
-<div class="form-field"><label>Boligens værdi (kr.) — valgfrit</label><input id="f-property-value" type="number" step="1000" min="0" placeholder="F.eks. 3000000"></div>
-<div class="form-field"><label>Egen udbetaling (kr.)</label><input id="f-savings" type="number" step="1000" min="0" placeholder="F.eks. 500000"></div>
-<div class="form-field"><label>Ønsket provenu (kr.)</label><input id="f-provenu" type="number" step="1000" min="0"></div>
+<div class="form-field"><label>Boligens værdi (kr.) — valgfrit</label><input id="f-property-value" type="number" step="any" min="0" placeholder="F.eks. 3000000"></div>
+<div class="form-field"><label>Egen udbetaling (kr.)</label><input id="f-savings" type="number" step="any" min="0" placeholder="F.eks. 500000"></div>
+<div class="form-field"><label>Ønsket provenu (kr.)</label><input id="f-provenu" type="number" step="any" min="0"></div>
 <div class="form-field"><label>Skatteprocent</label><input id="f-tax" type="number" step="0.001" min="0" max="1"></div>
+<div class="form-field"><label for="f-tax-deduction">Rentefradrag</label><select id="f-tax-deduction"><option value="one_person">Én person</option><option value="couple">Ægtepar</option><option value="flat">Flad sats, som boligregner.dk</option></select></div>
 <div class="form-field"><label>Horisont (år)</label><input id="f-horizon" type="number" step="1" min="1" max="30"></div>
 <div class="form-field"><label>Startdato</label><input id="f-startdate" type="date"></div>
 </div>
@@ -682,8 +683,10 @@ const LOAN_TYPES = [
   { value: 'cibor', label: 'CIBOR (variabel)' },
 ];
 
-// Loan types that have a kurs/price (only fixed obligations trade at a discount)
+// Loan types that have a kurs (only fixed obligations trade at a discount)
 const TYPES_WITH_KURS = ['fixed'];
+// Loan types with a date for the first rate change, and the default without one
+const RATE_FIXED_FOR = { f1: '1 år', f3: '3 år', f5: '5 år', t: '1 år', cita: 'næste halvår', cibor: 'næste kvartal' };
 
 // Reference-rate loan types (need reference_rate + margin instead of direct rate)
 const REF_TYPES = ['cita', 'cibor', 'destr'];
@@ -694,7 +697,29 @@ let previousValues = null;
 function escapeHtml(s) {
   const div = document.createElement('div');
   div.textContent = String(s);
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;');
+}
+
+// ── Calculation in the URL fragment ──
+// The browser never sends the fragment to the server.
+/** Return the CalculatorInput in the URL, or null if there is none. Throws if it is unreadable. */
+function calculationFromUrl() {
+  const json = new URLSearchParams(location.hash.slice(1)).get('beregning');
+  if (json === null) return null;
+  let input = null;
+  try { input = JSON.parse(json); } catch (e) { /* reported below */ }
+  if (!Array.isArray(input?.alternatives)) throw new Error('Beregningen i linket kan ikke læses.');
+  return input;
+}
+window.addEventListener('hashchange', () => location.reload());
+/** Return the URL fragment that carries a CalculatorInput. */
+function calculationFragment(input) {
+  return '#' + new URLSearchParams({beregning: JSON.stringify(input)});
+}
+/** Return the request body for the API: the CalculatorInput without the fields that only the form uses. */
+function requestBody(input) {
+  const {_property_value, _savings, ...calculatorInput} = input;
+  return JSON.stringify(calculatorInput);
 }
 
 // ── Theme ──
@@ -758,6 +783,11 @@ async function loadPresetAndCalculate() {
     if (!resp.ok) throw new Error('Kunne ikke hente preset: ' + resp.status);
     currentInput = await resp.json();
     populateForm(currentInput);
+    const linkedInput = calculationFromUrl();
+    if (linkedInput) {
+      populateForm(linkedInput);
+      currentInput = linkedInput;
+    }
     await recalculate();
   } catch (e) {
     showError(e.message);
@@ -789,7 +819,6 @@ function updateProvenuFromProperty() {
     provEl.readOnly = true;
     provEl.style.opacity = '0.6';
 
-    // Compute LTV split when ejendomstype is selected
     if (type && LTV_PCT[type]) {
       const cap = pv * LTV_PCT[type];
       const realkredit = Math.min(cap, derived);
@@ -855,6 +884,7 @@ function populateForm(input) {
   document.getElementById('f-savings').value = input._savings || '';
   document.getElementById('f-provenu').value = input.desired_provenu;
   document.getElementById('f-tax').value = input.tax_rate;
+  document.getElementById('f-tax-deduction').value = input.tax_deduction;
   document.getElementById('f-horizon').value = input.horizon_years;
   document.getElementById('f-startdate').value = input.start_date;
   document.getElementById('f-ejendomstype').value = input.ejendomstype || '';
@@ -879,19 +909,16 @@ function buildAltBlock(alt, idx, isNew) {
   block.className = 'alt-block';
   block.dataset.altData = JSON.stringify(alt);
 
-  // Find the realkredit and bank components
   const realkredit = alt.components.find(c => c.component === 'realkredit');
   const bank = alt.components.find(c => c.component === 'bank');
   const bankShare = bank ? Number(bank.provenu_share) : 0;
 
-  // Title row
   let html = '<div class="alt-block-title">';
   html += '<span class="dot dot-' + color + '"></span>';
   html += '<input type="text" class="alt-label-input" value="' + escapeHtml(alt.label) + '" placeholder="Alternativ navn">';
   html += '<button type="button" class="alt-remove" onclick="removeAlt(this)" aria-label="Fjern alternativ">✕</button>';
   html += '</div>';
 
-  // Loan type selector (realkredit)
   const rt = realkredit ? realkredit.loan_type : 'f3';
   html += '<div class="form-row">';
   html += '<div class="form-field"><label>Realkredit — lånetype</label><select class="comp-loan-type" onchange="onLoanTypeChange(this)">';
@@ -901,32 +928,29 @@ function buildAltBlock(alt, idx, isNew) {
   html += '</select></div>';
   html += '</div>';
 
-  // Realkredit fields
   html += '<div class="form-row realkredit-fields">';
-  // Rate field (shown for non-ref types; ref types show reference_rate + margin)
   if (realkredit) {
     if (REF_TYPES.includes(rt)) {
-      html += '<div class="form-field"><label>Referencerente (%)</label><input class="comp-ref-rate" type="number" step="0.001" min="0" value="' + (realkredit.reference_rate ? Number(realkredit.reference_rate)*100 : '') + '"></div>';
-      html += '<div class="form-field"><label>Margin (%)</label><input class="comp-margin" type="number" step="0.001" min="0" value="' + (realkredit.margin ? Number(realkredit.margin)*100 : '') + '"></div>';
+      html += '<div class="form-field"><label>Referencerente (%)</label><input class="comp-ref-rate" type="number" step="0.001" min="0" value="' + (realkredit.reference_rate ? toPctInput(realkredit.reference_rate) : '') + '"></div>';
+      html += '<div class="form-field"><label>Margin (%)</label><input class="comp-margin" type="number" step="0.001" min="0" value="' + (realkredit.margin ? toPctInput(realkredit.margin) : '') + '"></div>';
     } else {
-      html += '<div class="form-field"><label>Realkredit — Rente (%)</label><input class="comp-rate" type="number" step="0.001" min="0" value="' + (Number(realkredit.rate)*100) + '"></div>';
+      html += '<div class="form-field"><label>Realkredit — Rente (%)</label><input class="comp-rate" type="number" step="0.001" min="0" value="' + (toPctInput(realkredit.rate)) + '"></div>';
     }
-    // Kurs field — only for FIXED
     if (TYPES_WITH_KURS.includes(rt)) {
-      html += '<div class="form-field"><label>Kurs</label><input class="comp-price" type="number" step="0.01" min="0.01" max="200" value="' + escapeHtml(realkredit.price) + '"></div>';
+      html += '<div class="form-field"><label>Kurs</label><input class="comp-kurs" type="number" step="0.01" min="0.01" max="200" value="' + escapeHtml(realkredit.kurs) + '"></div>';
     }
-    // T-lån: fixed ydelse
     if (rt === 't') {
-      html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="100" min="0" value="' + (realkredit.fixed_ydelse ? escapeHtml(realkredit.fixed_ydelse) : '') + '"></div>';
+      html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="any" min="0" value="' + (realkredit.fixed_monthly_ydelse ? escapeHtml(realkredit.fixed_monthly_ydelse) : '') + '"></div>';
     }
-    // Afdragsfrihed
-    html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + realkredit.interest_only_years + '"></div>';
+    if (RATE_FIXED_FOR[rt]) {
+      html += '<div class="form-field"><label>Renten er fast til (tom: ' + RATE_FIXED_FOR[rt] + ')</label><input class="comp-rate-fixed-until" type="date" value="' + escapeHtml(realkredit.rate_fixed_until || '') + '"></div>';
+    }
+    html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + escapeHtml(realkredit.interest_only_years) + '"></div>';
   }
   html += '</div>';
 
-  // Issue costs with toggle
-  const issuePct = realkredit ? realkredit.issue_costs_pct : '0';
-  const issueNominal = realkredit ? realkredit.issue_costs_nominal : null;
+  const issuePct = realkredit ? realkredit.udstedelsesomkostninger_pct : '0';
+  const issueNominal = realkredit ? realkredit.udstedelsesomkostninger_kr : null;
   const isNominalMode = issueNominal != null && Number(issueNominal) > 0;
   html += '<div class="form-row">';
   html += '<div class="form-field issue-cost-field">';
@@ -936,18 +960,17 @@ function buildAltBlock(alt, idx, isNew) {
   html += '<button type="button" class="' + (isNominalMode ? 'active' : '') + '" onclick="toggleIssueCost(this, \'nominal\')">Beløb (kr.)</button>';
   html += '</div>';
   if (isNominalMode) {
-    html += '<input class="comp-issue issue-cost-input" type="number" step="100" min="0" data-mode="nominal" value="' + escapeHtml(issueNominal) + '">';
+    html += '<input class="comp-issue issue-cost-input" type="number" step="any" min="0" data-mode="nominal" value="' + escapeHtml(issueNominal) + '">';
   } else {
     html += '<input class="comp-issue issue-cost-input" type="number" step="0.001" min="0" data-mode="pct" value="' + (Number(issuePct)*100) + '">';
   }
   html += '</div>';
   html += '</div>';
 
-  // Bank section — add button if no bank, fields + remove if bank exists
   if (bank) {
     html += '<div class="form-row bank-section">';
-    html += '<div class="form-field"><label>Bankandel (%)</label><input class="comp-bank-share" type="number" step="0.5" min="0" max="100" value="' + (bankShare*100) + '"></div>';
-    html += '<div class="form-field"><label>Bank — Rente (%)</label><input class="comp-bank-rate" type="number" step="0.001" min="0" value="' + (bank ? Number(bank.rate)*100 : 4.5) + '"></div>';
+    html += '<div class="form-field"><label>Bankandel (%)</label><input class="comp-bank-share" type="number" step="any" min="0" max="100" value="' + (bankShare*100) + '"></div>';
+    html += '<div class="form-field"><label>Bank — Rente (%)</label><input class="comp-bank-rate" type="number" step="0.001" min="0" value="' + (bank ? toPctInput(bank.rate) : 4.5) + '"></div>';
     html += '<button type="button" class="bank-remove-btn" onclick="removeBankLoan(this)">Fjern banklån</button>';
     html += '</div>';
   } else {
@@ -966,44 +989,39 @@ function syncBlockFormToAltData(block) {
   const realkredit = altData.components.find(c => c.component === 'realkredit');
   const bank = altData.components.find(c => c.component === 'bank');
 
+  altData.label = block.querySelector('.alt-label-input').value;
+
   if (realkredit) {
-    // Loan type
-    const loanTypeEl = block.querySelector('.comp-loan-type');
-    if (loanTypeEl) realkredit.loan_type = loanTypeEl.value;
-    // Rate or reference rate + margin
+    // The fields still belong to the old loan type, also when the user just selected another
     if (REF_TYPES.includes(realkredit.loan_type)) {
       const refRateEl = block.querySelector('.comp-ref-rate');
       const marginEl = block.querySelector('.comp-margin');
       if (refRateEl) realkredit.reference_rate = String(Number(refRateEl.value) / 100);
       if (marginEl) realkredit.margin = String(Number(marginEl.value) / 100);
-      realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
     } else {
       const rateEl = block.querySelector('.comp-rate');
       if (rateEl) realkredit.rate = String(Number(rateEl.value) / 100);
     }
-    // Price
-    const priceEl = block.querySelector('.comp-price');
-    if (priceEl) realkredit.price = priceEl.value;
-    // Fixed ydelse
+    const kursEl = block.querySelector('.comp-kurs');
+    if (kursEl) realkredit.kurs = kursEl.value;
     const fyEl = block.querySelector('.comp-fixed-ydelse');
-    if (realkredit.loan_type === 't' && fyEl) realkredit.fixed_ydelse = fyEl.value;
-    // Afdragsfrihed
+    if (realkredit.loan_type === 't' && fyEl) realkredit.fixed_monthly_ydelse = fyEl.value;
+    const fixedUntilEl = block.querySelector('.comp-rate-fixed-until');
+    if (fixedUntilEl) realkredit.rate_fixed_until = fixedUntilEl.value || null;
     const ioEl = block.querySelector('.comp-io');
     if (ioEl) realkredit.interest_only_years = parseInt(ioEl.value, 10) || 0;
-    // Issue costs
     const issueEl = block.querySelector('.comp-issue');
     if (issueEl) {
       if (issueEl.dataset.mode === 'nominal') {
-        realkredit.issue_costs_nominal = issueEl.value;
-        realkredit.issue_costs_pct = '0';
+        realkredit.udstedelsesomkostninger_kr = issueEl.value;
+        realkredit.udstedelsesomkostninger_pct = '0';
       } else {
-        realkredit.issue_costs_pct = String(Number(issueEl.value) / 100);
-        realkredit.issue_costs_nominal = null;
+        realkredit.udstedelsesomkostninger_pct = String(Number(issueEl.value) / 100);
+        realkredit.udstedelsesomkostninger_kr = null;
       }
     }
   }
 
-  // Bank fields
   const bankShareEl = block.querySelector('.comp-bank-share');
   const bankRateEl = block.querySelector('.comp-bank-rate');
   if (bank) {
@@ -1019,32 +1037,30 @@ function syncBlockFormToAltData(block) {
 // ── Loan type change handler ──
 function onLoanTypeChange(select) {
   const block = select.closest('.alt-block');
-  // Sync current form edits before changing type
   const altData = syncBlockFormToAltData(block);
   const newType = select.value;
   const realkredit = altData.components.find(c => c.component === 'realkredit');
 
-  // Preserve rate-related data
   if (realkredit) {
     realkredit.loan_type = newType;
-    // For ref types, ensure reference_rate/margin exist
+    realkredit.rate_fixed_until = null;
     if (REF_TYPES.includes(newType)) {
       if (!realkredit.reference_rate) realkredit.reference_rate = '0.0315';
       if (!realkredit.margin) realkredit.margin = '0.0025';
-      realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
-      realkredit.price = '100';
+      realkredit.rate = null;
+      realkredit.kurs = '100';
     } else {
+      if (realkredit.reference_rate) realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
       realkredit.reference_rate = null;
       realkredit.margin = null;
       if (realkredit.rate === '0' || !realkredit.rate) realkredit.rate = '0.035';
-      if (!TYPES_WITH_KURS.includes(newType)) realkredit.price = '100';
-      else if (realkredit.price === '100') realkredit.price = '94.52';
+      if (!TYPES_WITH_KURS.includes(newType)) realkredit.kurs = '100';
+      else if (realkredit.kurs === '100') realkredit.kurs = '94.52';
     }
-    if (newType === 't' && !realkredit.fixed_ydelse) realkredit.fixed_ydelse = '9900';
-    if (newType !== 't') realkredit.fixed_ydelse = null;
+    if (newType === 't' && !realkredit.fixed_monthly_ydelse) realkredit.fixed_monthly_ydelse = '9900';
+    if (newType !== 't') realkredit.fixed_monthly_ydelse = null;
   }
 
-  // Rebuild the block
   const idx = Array.from(block.parentNode.children).indexOf(block);
   const newBlock = buildAltBlock(altData, idx, false);
   block.parentNode.replaceChild(newBlock, block);
@@ -1068,11 +1084,11 @@ function toggleIssueCost(btn, mode) {
   if (mode === 'pct') {
     input.dataset.mode = 'pct';
     input.step = '0.001';
-    input.value = oldMode === 'nominal' ? (realkredit && realkredit.issue_costs_pct ? Number(realkredit.issue_costs_pct)*100 : 0) : oldVal;
+    input.value = oldMode === 'nominal' ? (realkredit && realkredit.udstedelsesomkostninger_pct ? Number(realkredit.udstedelsesomkostninger_pct)*100 : 0) : oldVal;
   } else {
     input.dataset.mode = 'nominal';
-    input.step = '100';
-    input.value = oldMode === 'pct' ? (realkredit && realkredit.issue_costs_nominal ? realkredit.issue_costs_nominal : (oldVal > 0 ? Math.round(oldVal * 2500000 / 100) : 0)) : oldVal;
+    input.step = 'any';
+    input.value = oldMode === 'pct' ? (realkredit && realkredit.udstedelsesomkostninger_kr ? realkredit.udstedelsesomkostninger_kr : (oldVal > 0 ? Math.round(oldVal * Number(document.getElementById('f-provenu').value) / 100) : 0)) : oldVal;
   }
 }
 
@@ -1082,7 +1098,6 @@ function removeAlt(btn) {
   if (blocks.length <= 1) return;
   const block = btn.closest('.alt-block');
   block.remove();
-  // Recolor dots
   document.querySelectorAll('.alt-block').forEach((b, i) => {
     const color = ALT_COLORS[i % ALT_COLORS.length];
     const dot = b.querySelector('.dot');
@@ -1095,7 +1110,7 @@ function addAlt() {
   const newAlt = {
     label: 'Nyt alternativ',
     components: [
-      { component: 'realkredit', loan_type: 'f3', rate: '0.035', price: '100', maturity_years: 30, issue_costs_pct: '0.0177', issue_costs_nominal: null, redemption_price: '100', provenu_share: '1', bidragssats: '0.006', interest_only_years: 0, fixed_ydelse: null, reference_rate: null, margin: null },
+      { component: 'realkredit', loan_type: 'f3', rate: '0.035', kurs: '100', maturity_years: 30, udstedelsesomkostninger_pct: '0.0177', udstedelsesomkostninger_kr: null, indfrielseskurs: '100', provenu_share: '1', bidragssats: '0.006', interest_only_years: 0, fixed_monthly_ydelse: null, reference_rate: null, margin: null },
     ],
   };
   const block = buildAltBlock(newAlt, idx, true);
@@ -1106,23 +1121,19 @@ function addAlt() {
 // ── Add/remove bank loan within an alternative ──
 function addBankLoan(btn) {
   const block = btn.closest('.alt-block');
-  // Sync current form edits before adding bank loan
   const altData = syncBlockFormToAltData(block);
-  // Check if bank component already exists
   if (altData.components.some(c => c.component === 'bank')) return;
-  // Add a default bank component with 20% share
   const realkredit = altData.components.find(c => c.component === 'realkredit');
   const bankShare = 0.20;
   if (realkredit) realkredit.provenu_share = String(1 - bankShare);
   altData.components.push({
-    component: 'bank', loan_type: 'f1', rate: '0.045', price: '100',
-    maturity_years: 30, issue_costs_pct: '0', issue_costs_nominal: null,
-    redemption_price: '100', provenu_share: String(bankShare),
-    bidragssats: '0', interest_only_years: 0, fixed_ydelse: null,
+    component: 'bank', loan_type: 'f1', rate: '0.045', kurs: '100',
+    maturity_years: 30, udstedelsesomkostninger_pct: '0', udstedelsesomkostninger_kr: null,
+    indfrielseskurs: '100', provenu_share: String(bankShare),
+    bidragssats: '0', interest_only_years: 0, fixed_monthly_ydelse: null,
     reference_rate: null, margin: null,
   });
   block.dataset.altData = JSON.stringify(altData);
-  // Rebuild the block
   const idx = Array.from(block.parentNode.children).indexOf(block);
   const newBlock = buildAltBlock(altData, idx, false);
   block.parentNode.replaceChild(newBlock, block);
@@ -1132,13 +1143,11 @@ function addBankLoan(btn) {
 
 function removeBankLoan(btn) {
   const block = btn.closest('.alt-block');
-  // Sync current form edits before removing bank loan
   const altData = syncBlockFormToAltData(block);
   altData.components = altData.components.filter(c => c.component !== 'bank');
   const realkredit = altData.components.find(c => c.component === 'realkredit');
   if (realkredit) realkredit.provenu_share = '1';
   block.dataset.altData = JSON.stringify(altData);
-  // Rebuild the block
   const idx = Array.from(block.parentNode.children).indexOf(block);
   const newBlock = buildAltBlock(altData, idx, false);
   block.parentNode.replaceChild(newBlock, block);
@@ -1146,108 +1155,76 @@ function removeBankLoan(btn) {
   updateProvenuFromProperty();
 }
 
+// ── Tax rule used for the after-tax results ──
+const TAX_NOTES = {
+  one_person: 'Efter skat: én person, med lavere skatteprocent af rente og bidrag over 50.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
+  couple: 'Efter skat: ægtepar, med lavere skatteprocent af rente og bidrag over 100.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
+  flat: 'Efter skat: flad skatteprocent af al rente og bidrag, som boligregner.dk ser ud til at bruge. Skattereglerne giver mindre for større lån.',
+};
+function taxNote(result) { return '<p class="tax-note">' + escapeHtml(TAX_NOTES[result.tax_deduction]) + '</p>'; }
+
 // ── Gather form input ──
 function gatherFormInput() {
   const input = JSON.parse(JSON.stringify(currentInput));
 
-  // Property value / savings / provenu
   const pv = parseFloat(document.getElementById('f-property-value').value);
   const savings = parseFloat(document.getElementById('f-savings').value) || 0;
   input._property_value = pv || '';
   input._savings = savings || '';
   input.desired_provenu = document.getElementById('f-provenu').value;
   input.tax_rate = document.getElementById('f-tax').value;
+  input.tax_deduction = document.getElementById('f-tax-deduction').value;
   input.horizon_years = parseInt(document.getElementById('f-horizon').value, 10);
   input.start_date = document.getElementById('f-startdate').value;
   const ejendomsvaerdi = parseFloat(document.getElementById('f-property-value').value);
   if (ejendomsvaerdi) input.ejendomsvaerdi = ejendomsvaerdi; else delete input.ejendomsvaerdi;
   const ejendomstype = document.getElementById('f-ejendomstype').value;
-  if (ejendomstype) input.ejendomstype = ejendomstype; else delete input.ejendomstype;
+  if (ejendomsvaerdi && !ejendomstype) throw new Error('Vælg en ejendomstype, når du angiver boligens værdi.');
+  // The type has no effect without a value
+  if (ejendomsvaerdi) input.ejendomstype = ejendomstype; else delete input.ejendomstype;
   input.rate_shocks = [
     String(Number(document.getElementById('f-shock1').value) / 100),
     String(Number(document.getElementById('f-shock2').value) / 100),
     String(Number(document.getElementById('f-shock3').value) / 100),
   ];
 
-  // Rebuild alternatives from form blocks
   input.alternatives = [];
   document.querySelectorAll('.alt-block').forEach((block) => {
-    const altData = JSON.parse(block.dataset.altData);
-    const labelInput = block.querySelector('.alt-label-input');
-    if (labelInput) altData.label = labelInput.value;
-
+    const altData = syncBlockFormToAltData(block);
     const realkredit = altData.components.find(c => c.component === 'realkredit');
     const bank = altData.components.find(c => c.component === 'bank');
 
-    // Loan type
-    const loanType = block.querySelector('.comp-loan-type').value;
-
-    if (realkredit) {
-      realkredit.loan_type = loanType;
-      // Rate or reference rate
-      if (REF_TYPES.includes(loanType)) {
-        const refRate = block.querySelector('.comp-ref-rate');
-        const margin = block.querySelector('.comp-margin');
-        realkredit.reference_rate = refRate ? String(Number(refRate.value) / 100) : '0';
-        realkredit.margin = margin ? String(Number(margin.value) / 100) : '0';
-        realkredit.rate = String(Number(realkredit.reference_rate) + Number(realkredit.margin));
-      } else {
-        const rateEl = block.querySelector('.comp-rate');
-        if (rateEl) realkredit.rate = String(Number(rateEl.value) / 100);
-        realkredit.reference_rate = null;
-        realkredit.margin = null;
-      }
-      // Price
-      const priceEl = block.querySelector('.comp-price');
-      if (priceEl) {
-        realkredit.price = priceEl.value;
-      } else {
-        realkredit.price = '100';
-      }
-      // Fixed ydelse (T-lån)
-      const fyEl = block.querySelector('.comp-fixed-ydelse');
-      if (loanType === 't') {
-        realkredit.fixed_ydelse = fyEl ? fyEl.value : '9900';
-      } else {
-        realkredit.fixed_ydelse = null;
-      }
-      // Afdragsfrihed
-      const ioEl = block.querySelector('.comp-io');
-      if (ioEl) realkredit.interest_only_years = parseInt(ioEl.value, 10) || 0;
-      // Issue costs
-      const issueEl = block.querySelector('.comp-issue');
-      if (issueEl) {
-        if (issueEl.dataset.mode === 'nominal') {
-          realkredit.issue_costs_nominal = issueEl.value;
-          realkredit.issue_costs_pct = '0';
-        } else {
-          realkredit.issue_costs_pct = String(Number(issueEl.value) / 100);
-          realkredit.issue_costs_nominal = null;
-        }
-      }
-    }
-
-    // Bank share — single fraction (0 if no bank component)
     const bankShareEl = block.querySelector('.comp-bank-share');
-    const bankRateEl = block.querySelector('.comp-bank-rate');
     let bankShare = bank ? (bankShareEl ? Number(bankShareEl.value) / 100 : 0.20) : 0;
     bankShare = Math.max(0, Math.min(1, bankShare));
 
-    // If property value is set, derive bank share from 80% realkredit rule
-    if (pv && pv > 0) {
+    if (bank && pv && pv > 0) {
       const derived = deriveBankShare(pv, savings, Number(input.desired_provenu));
       if (derived !== null) bankShare = derived;
     }
 
     if (realkredit) realkredit.provenu_share = String(1 - bankShare);
-    if (bank) {
-      bank.provenu_share = String(bankShare);
-      if (bankRateEl) bank.rate = String(Number(bankRateEl.value) / 100);
-    }
+    if (bank) bank.provenu_share = String(bankShare);
 
     input.alternatives.push(altData);
   });
+  checkBankLoans(input);
+  for (const alt of input.alternatives) {
+    if (alt.components.some(c => c.rate_fixed_until && c.rate_fixed_until < input.start_date)) {
+      throw new Error('Datoen i "Renten er fast til" er før startdatoen i ' + alt.label + '.');
+    }
+  }
   return input;
+}
+
+/** Throw if realkredit cannot cover the provenu and an alternative has no bank loan for the rest. */
+function checkBankLoans(input) {
+  if (!input.ejendomsvaerdi || !input.ejendomstype) return;
+  const limit = input.ejendomsvaerdi * LTV_PCT[input.ejendomstype];
+  const missing = Number(input.desired_provenu) - limit;
+  const labels = input.alternatives.filter(a => !a.components.some(c => c.component === 'bank')).map(a => a.label);
+  if (missing <= 0 || labels.length === 0) return;
+  throw new Error('Realkredit dækker højst ' + fmtDKK(limit) + ' kr. Der mangler et banklån på ' + fmtDKK(missing) + ' kr. i: ' + labels.join(', ') + '. Tilføj et banklån, eller øg udbetalingen.');
 }
 
 // ── Wire up property value changes ──
@@ -1277,10 +1254,12 @@ async function recalculate() {
     const resp = await fetch('/api/calculate', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(input),
+      body: requestBody(input),
     });
     if (!resp.ok) {
       const err = await resp.json().catch(() => ({}));
+      // Validation errors have a list as detail
+      if (Array.isArray(err.detail)) throw new Error('Beregningen er ugyldig. Et gemt link fra en ældre version virker ikke længere.');
       throw new Error(err.detail || ('HTTP ' + resp.status));
     }
     const result = await resp.json();
@@ -1291,16 +1270,27 @@ async function recalculate() {
   }
 }
 
-document.getElementById('input-form').addEventListener('submit', (e) => { e.preventDefault(); recalculate(); });
+document.getElementById('input-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await recalculate();
+  if (currentInput) history.replaceState(null, '', calculationFragment(currentInput));
+});
 
 // ── Number formatting ──
 function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
+/** Return a fraction as a percentage for a number field, without float noise. */
+function toPctInput(v) { return Number((Number(v) * 100).toFixed(6)); }
+/** Return a rate change with its sign, for example +0,5%. */
+function fmtShock(v) {
+  const n = Number(v) * 100;
+  return (n >= 0 ? '+' : '') + n.toLocaleString('da-DK', {maximumFractionDigits: 2}) + '%';
+}
 function fmtPct(v) { return (Number(v)*100).toFixed(2).replace('.', ',') + '%'; }
 function fmtPctPP(v) { return (Number(v)*100).toFixed(2).replace('.', ','); }
-function fmtSignedDKK(v) {
+function fmtSignedDKK(v, unit) {
   const n = Number(v);
   const sign = n >= 0 ? '+' : '−';
-  return sign + Math.abs(n).toLocaleString('da-DK', {maximumFractionDigits: 0}) + ' kr./md';
+  return sign + Math.abs(n).toLocaleString('da-DK', {maximumFractionDigits: 0}) + ' ' + unit;
 }
 function fmtSignedPP(v) {
   const n = Number(v);
@@ -1325,14 +1315,13 @@ function applyFlash() {
 }
 
 async function renderResults(result) {
-  // Find cheapest by ydelse_after_tax
+  const fragment = calculationFragment(currentInput);
   let cheapestYdelseIdx = 0;
   result.alternatives.forEach((alt, i) => {
-    if (Number(alt.ydelse_after_tax) < Number(result.alternatives[cheapestYdelseIdx].ydelse_after_tax)) cheapestYdelseIdx = i;
+    if (Number(alt.monthly_ydelse_after_tax) < Number(result.alternatives[cheapestYdelseIdx].monthly_ydelse_after_tax)) cheapestYdelseIdx = i;
   });
 
   let html = '';
-  // meta header
   html += '<div class="meta-row">';
   html += metaItem('Ønsket provenu', fmtDKK(result.desired_provenu) + ' kr.');
   if (result.ejendomsvaerdi) {
@@ -1344,69 +1333,79 @@ async function renderResults(result) {
   html += metaItem('Skatteprocent', fmtPct(result.tax_rate));
   html += '</div>';
 
-  // overview table
   html += '<h2>Finansieringsoversigt</h2>';
   html += '<div class="card"><table><thead><tr>';
-  html += '<th>Alternativ</th><th>Hovedstol</th><th>Gns.kurs</th><th>Kursværdi</th><th>Udst.omk.</th><th>Kontant</th><th>Ydl. f.s.</th><th>Ydl. e.s.</th><th>ÅOP f.s.</th>';
+  html += '<th>Alternativ</th><th>Hovedstol</th><th>Gns.kurs</th><th>Kursværdi</th><th>Udst.omk.</th><th>Kontant</th><th>Ydl. f.s. (kr./md)</th><th>Ydl. e.s. (kr./md)</th><th>ÅOP f.s.</th>';
   html += '</tr></thead><tbody>';
   result.alternatives.forEach((alt, i) => {
     const color = ALT_COLORS[i % ALT_COLORS.length];
     const isCheapestYdelse = i === cheapestYdelseIdx;
-    let label = '<span class="dot dot-' + color + '"></span>' + escapeHtml(alt.label);
-    if (isCheapestYdelse) label += '<span class="badge">Billigst</span>';
-    html += '<tr class="' + (isCheapestYdelse ? 'cheapest' : '') + ' alt-row" onclick="window.location.href=\'/resultater/alternativ/' + i + '\'">';
+    let label = '<span class="dot dot-' + color + '"></span><a href="/resultater/alternativ/' + i + escapeHtml(fragment) + '">' + escapeHtml(alt.label) + '</a>';
+    if (isCheapestYdelse) label += '<span class="badge">Laveste ydelse</span>';
+    html += '<tr class="' + (isCheapestYdelse ? 'cheapest' : '') + ' alt-row" onclick="if (!event.target.closest(\'a\')) this.querySelector(\'a\').click()">';
     html += '<td>' + label + '</td>';
     html += '<td class="num" data-key="hovedstol_' + i + '" data-value="' + Number(alt.total_hovedstol) + '">' + fmtDKK(alt.total_hovedstol) + '</td>';
     html += '<td class="num" data-key="gns_kurs_' + i + '" data-value="' + Number(alt.gns_kurs) + '">' + Number(alt.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
     html += '<td class="num" data-key="kursvaerdi_' + i + '" data-value="' + Number(alt.total_kursvaerdi) + '">' + fmtDKK(alt.total_kursvaerdi) + '</td>';
-    html += '<td class="num" data-key="udst_' + i + '" data-value="' + Number(alt.total_udstedelsesomkostning) + '">' + fmtDKK(alt.total_udstedelsesomkostning) + '</td>';
+    html += '<td class="num" data-key="udst_' + i + '" data-value="' + Number(alt.total_udstedelsesomkostninger) + '">' + fmtDKK(alt.total_udstedelsesomkostninger) + '</td>';
     html += '<td class="num" data-key="kontant_' + i + '" data-value="' + Number(alt.total_kontant) + '">' + fmtDKK(alt.total_kontant) + '</td>';
-    html += '<td class="num" data-key="ydelse_bt_' + i + '" data-value="' + Number(alt.ydelse_before_tax) + '">' + fmtDKK(alt.ydelse_before_tax) + '</td>';
-    let ydelseAtHtml = fmtDKK(alt.ydelse_after_tax);
-    html += '<td class="num" data-key="ydelse_at_' + i + '" data-value="' + Number(alt.ydelse_after_tax) + '">' + ydelseAtHtml + '</td>';
+    html += '<td class="num" data-key="ydelse_bt_' + i + '" data-value="' + Number(alt.monthly_ydelse_before_tax) + '">' + fmtDKK(alt.monthly_ydelse_before_tax) + '</td>';
+    let ydelseAtHtml = fmtDKK(alt.monthly_ydelse_after_tax);
+    html += '<td class="num" data-key="ydelse_at_' + i + '" data-value="' + Number(alt.monthly_ydelse_after_tax) + '">' + ydelseAtHtml + '</td>';
     let aapHtml = fmtPct(alt.aap_before_tax);
     html += '<td class="num" data-key="aap_' + i + '" data-value="' + Number(alt.aap_before_tax) + '">' + aapHtml + '</td>';
     html += '</tr>';
   });
 
-  // Forskel (difference) row
   const alts = result.alternatives;
   const maxHovedstol = Math.max(...alts.map(a => Number(a.total_hovedstol)));
   const minHovedstol = Math.min(...alts.map(a => Number(a.total_hovedstol)));
-  const maxYdelse = Math.max(...alts.map(a => Number(a.ydelse_after_tax)));
-  const minYdelse = Math.min(...alts.map(a => Number(a.ydelse_after_tax)));
+  const maxYdelse = Math.max(...alts.map(a => Number(a.monthly_ydelse_after_tax)));
+  const minYdelse = Math.min(...alts.map(a => Number(a.monthly_ydelse_after_tax)));
   const maxAap = Math.max(...alts.map(a => Number(a.aap_before_tax)));
   const minAap = Math.min(...alts.map(a => Number(a.aap_before_tax)));
   html += '<tr class="forskel">';
   html += '<td>Forskel</td>';
-  html += '<td class="num">' + fmtSignedDKK(maxHovedstol - minHovedstol) + '</td>';
+  html += '<td class="num">' + fmtSignedDKK(maxHovedstol - minHovedstol, 'kr.') + '</td>';
   html += '<td></td><td></td><td></td><td></td><td></td>';
-  html += '<td class="num">' + fmtSignedDKK(maxYdelse - minYdelse) + '</td>';
+  html += '<td class="num">' + fmtSignedDKK(maxYdelse - minYdelse, 'kr./md') + '</td>';
   html += '<td class="num">' + fmtSignedPP(maxAap - minAap) + '</td>';
   html += '</tr>';
   html += '</tbody></table></div>';
+  html += taxNote(result);
+  if (alts.some(a => a.components.some(c => c.payments_per_year !== 12))) {
+    html += '<p class="tax-note">Ydelsen er omregnet til kr. pr. måned. Klik på et alternativ for at se terminsydelsen: det beløb, du betaler hver gang.</p>';
+  }
+  alts.forEach((alt, i) => alt.components.forEach((c, j) => {
+    const loanInput = currentInput.alternatives[i].components[j];
+    if (c.loan_type === 't' && Number(c.fixed_monthly_ydelse) > Number(loanInput.fixed_monthly_ydelse)) {
+      html += '<p class="tax-note">' + escapeHtml(alt.label + ': den faste ydelse er hævet fra ' + fmtDKK(loanInput.fixed_monthly_ydelse) + ' til ' + fmtDKK(c.fixed_monthly_ydelse) + ' kr./md før bidrag, så lånet er betalt ud efter højst ' + Number(loanInput.maturity_years).toLocaleString('da-DK') + ' år.') + '</p>';
+    }
+  }));
+  alts.forEach(alt => alt.components.filter(c => c.monthly_ydelse_with_afdrag_before_tax !== null).forEach(c => {
+    html += '<p class="tax-note">' + escapeHtml(alt.label + ' er afdragsfrit i ' + c.interest_only_years + ' år. Lånets ydelse f.s. går fra ' + fmtDKK(c.monthly_ydelse_before_tax) + ' til ' + fmtDKK(c.monthly_ydelse_with_afdrag_before_tax) + ' kr./md, når afdrag begynder i år ' + (c.interest_only_years + 1) + (c.loan_type === 't' ? '.' : ' (med dagens rente).')) + '</p>';
+  }));
 
-  // horizon analysis
   const horizonYears = currentInput ? currentInput.horizon_years : 5;
   html += '<h2>Periodeomkostninger efter ' + horizonYears + ' år</h2>';
-  result.horizon_analyses.forEach((ha, i) => {
+  result.alternatives.forEach((alt, i) => {
     const color = ALT_COLORS[i % ALT_COLORS.length];
     html += '<div class="horizon-alt">';
-    html += '<div class="horizon-alt-title"><span class="dot dot-' + color + '"></span>' + escapeHtml(ha.alternative_label) + '</div>';
+    html += '<div class="horizon-alt-title"><span class="dot dot-' + color + '"></span>' + escapeHtml(alt.label) + '</div>';
     html += '<div class="card"><table><thead><tr>';
-    html += '<th>Renteændring</th><th>Ydelse start</th><th>Ydelse slut</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
+    html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
-    ha.scenarios.forEach((sc) => {
-      const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
+    alt.scenarios.forEach((sc) => {
+      const shockLabel = fmtShock(sc.rate_shock);
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_start) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_slut) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.rente_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end_after_tax) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.rente_and_bidrag_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_total) + '</td>';
+      html += '<td class="num">' + fmtDKK(sc.ydelse_total_after_tax) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
-      html += '<td class="num">' + Number(sc.gns_kurs).toFixed(2).replace('.', ',') + '</td>';
+      html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
       html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
       html += '<td class="num">' + fmtDKK(sc.periodeomkostning) + '</td>';
       html += '</tr>';
@@ -1415,11 +1414,9 @@ async function renderResults(result) {
     html += '</div>';
   });
 
-  // Periodeomkostning chart
   html += renderPeriodeomkostningChart(result);
 
-  // Balance-over-time line chart
-  html += await renderBalanceChart(result);
+  html += renderBalanceChart(result);
 
 
   document.getElementById('results').innerHTML = html;
@@ -1432,35 +1429,43 @@ function metaItem(label, value) {
 
 // ── Chart: Periodeomkostning grouped bar chart ──
 function renderPeriodeomkostningChart(result) {
-  const ha = result.horizon_analyses;
-  const nAlts = ha.length;
-  const nShocks = ha[0].scenarios.length;
+  const alts = result.alternatives;
+  const nAlts = alts.length;
+  const nShocks = alts[0].scenarios.length;
   const W = 760, H = 340, M = {top: 30, right: 20, bottom: 50, left: 70};
   const chartW = W - M.left - M.right;
   const chartH = H - M.top - M.bottom;
 
   let maxVal = 0, minVal = 0;
-  ha.forEach(a => a.scenarios.forEach(s => {
+  alts.forEach(a => a.scenarios.forEach(s => {
     const v = Number(s.periodeomkostning);
     if (v > maxVal) maxVal = v;
     if (v < minVal) minVal = v;
   }));
-  const range = maxVal - minVal || 1;
-  const yMax = maxVal + range * 0.1;
-  const yMin = minVal - range * 0.1;
-  const yRange = yMax - yMin || 1;
+  // Round tick step (1, 2 or 5 × 10^n, at least 1.000 kr.) so that zero is always a tick
+  const padding = (maxVal - minVal) * 0.1;
+  const rawStep = Math.max((maxVal - minVal + padding) / 5, 1000);
+  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const tickStep = [1, 2, 5, 10].find(m => m * magnitude >= rawStep) * magnitude;
+  // Pad only the sides that have bars: without negative values the axis starts at zero
+  const lastTick = Math.max(Math.ceil((maxVal + (maxVal > 0 ? padding : 0)) / tickStep), minVal < 0 ? 0 : 1);
+  const firstTick = Math.floor((minVal - (minVal < 0 ? padding : 0)) / tickStep);
+  const yMin = firstTick * tickStep;
+  const yRange = (lastTick - firstTick) * tickStep;
 
   const groupW = chartW / nAlts;
   const barW = groupW / (nShocks + 1) * 0.7;
   const barGap = groupW / (nShocks + 1) * 0.3;
 
   function yScale(v) { return chartH - ((v - yMin) / yRange) * chartH; }
+  function barX(i, j) { return i * groupW + groupW / 2 - (nShocks * barW + (nShocks - 1) * barGap) / 2 + j * (barW + barGap); }
+  function shockOpacity(j) { return SHOCK_OPACITIES[j % SHOCK_OPACITIES.length]; }
 
   // Find cheapest periodeomkostning at the shock closest to 0% for Billigst annotation
   let zeroShockIdx = 0;
-  ha[0].scenarios.forEach((sc, j) => { if (Math.abs(Number(sc.rate_shock)) < Math.abs(Number(ha[0].scenarios[zeroShockIdx].rate_shock))) zeroShockIdx = j; });
+  alts[0].scenarios.forEach((sc, j) => { if (Math.abs(Number(sc.rate_shock)) < Math.abs(Number(alts[0].scenarios[zeroShockIdx].rate_shock))) zeroShockIdx = j; });
   let cheapestBarIdx = 0, cheapestBarVal = Infinity;
-  ha.forEach((alt, i) => {
+  alts.forEach((alt, i) => {
     const v = Number(alt.scenarios[zeroShockIdx].periodeomkostning);
     if (v < cheapestBarVal) { cheapestBarVal = v; cheapestBarIdx = i; }
   });
@@ -1468,105 +1473,76 @@ function renderPeriodeomkostningChart(result) {
   let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">';
   svg += '<g transform="translate(' + M.left + ',' + M.top + ')">';
 
-  const yTicks = 5;
-  for (let t = 0; t <= yTicks; t++) {
-    const yVal = yMin + (yRange * t / yTicks);
+  for (let t = firstTick; t <= lastTick; t++) {
+    const yVal = t * tickStep;
     const y = yScale(yVal);
     svg += '<line class="axis-line" x1="0" y1="' + y + '" x2="' + chartW + '" y2="' + y + '" stroke-dasharray="2,3" />';
     svg += '<text class="axis-text" x="-8" y="' + (y + 3) + '" text-anchor="end">' + Math.round(yVal / 1000) + 'k</text>';
   }
-  if (yMin < 0 && yMax > 0) {
-    svg += '<line stroke="#999" stroke-width="1" x1="0" y1="' + yScale(0) + '" x2="' + chartW + '" y2="' + yScale(0) + '" />';
-  }
-  ha.forEach((alt, i) => {
-    const groupX = i * groupW;
+  alts.forEach((alt, i) => {
     alt.scenarios.forEach((sc, j) => {
       const v = Number(sc.periodeomkostning);
-      const x = groupX + groupW / 2 - (nShocks * barW + (nShocks - 1) * barGap) / 2 + j * (barW + barGap);
       const yTop = yScale(Math.max(v, 0));
       const barH = Math.abs(yScale(v) - yScale(0));
-      const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
-      svg += '<title>' + escapeHtml(alt.alternative_label) + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.</title>';
+      const shockLabel = fmtShock(sc.rate_shock);
+      svg += '<rect class="bar-' + ALT_COLORS[i % ALT_COLORS.length] + '" x="' + barX(i, j) + '" y="' + yTop + '" width="' + barW + '" height="' + barH + '" opacity="' + shockOpacity(j) + '" rx="1">';
+      svg += '<title>' + escapeHtml(alt.label + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.') + '</title>';
       svg += '</rect>';
     });
-    // Billigst annotation for cheapest 0% bar
     if (i === cheapestBarIdx) {
       const v = Number(alt.scenarios[zeroShockIdx].periodeomkostning);
-      const x = groupX + groupW / 2;
-      const y = yScale(v) - 6;
+      const x = barX(i, zeroShockIdx) + barW / 2;
+      const y = yScale(v) + (v < 0 ? 13 : -6);
       svg += '<text class="chart-billigst-label" x="' + x + '" y="' + y + '" text-anchor="middle">Billigst</text>';
     }
-    svg += '<text class="axis-text-bold" x="' + (groupX + groupW / 2) + '" y="' + (chartH + 20) + '" text-anchor="middle">Alt ' + (i + 1) + '</text>';
+    svg += '<text class="axis-text-bold" x="' + (i * groupW + groupW / 2) + '" y="' + (chartH + 20) + '" text-anchor="middle">Alt ' + (i + 1) + '</text>';
   });
-  svg += '<line class="axis-line" x1="0" y1="' + chartH + '" x2="' + chartW + '" y2="' + chartH + '" />';
+  svg += '<line class="zero-line" x1="0" y1="' + yScale(0) + '" x2="' + chartW + '" y2="' + yScale(0) + '" />';
   svg += '<text class="axis-text" transform="rotate(-90,' + (-50) + ',' + (chartH / 2) + ')" x="' + (-50) + '" y="' + (chartH / 2) + '" text-anchor="middle">Periodeomkostning (kr.)</text>';
   svg += '</g></svg>';
 
   let legend = '<div class="chart-legend">';
-  ha.forEach((alt, i) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + CHART_COLORS_HEX[i] + '"></span>Alt ' + (i + 1) + ': ' + escapeHtml(alt.alternative_label) + '</div>';
+  alts.forEach((alt, i) => {
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch dot-' + ALT_COLORS[i % ALT_COLORS.length] + '"></span>Alt ' + (i + 1) + ': ' + escapeHtml(alt.label) + '</div>';
   });
   legend += '</div>';
   legend += '<div class="chart-legend" style="margin-top:4px">';
-  const shockLabels = ha[0].scenarios.map(sc => (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%');
+  const shockLabels = alts[0].scenarios.map(sc => fmtShock(sc.rate_shock));
   shockLabels.forEach((label, j) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:#94a3b8;opacity:' + SHOCK_OPACITIES[j] + '"></span>Renteændring ' + label + '</div>';
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:var(--legend-grey);opacity:' + shockOpacity(j) + '"></span>Renteændring ' + label + '</div>';
   });
   legend += '</div>';
 
-  // Break-even annotation: detect fixed-rate alternative by label, check if cheaper at max positive shock
+  // Say when a rate increase makes another alternative the cheapest
   let maxShockIdx = 0;
-  ha[0].scenarios.forEach((sc, j) => { if (Number(sc.rate_shock) > Number(ha[0].scenarios[maxShockIdx].rate_shock)) maxShockIdx = j; });
-  const maxShockLabel = shockLabels[maxShockIdx] || '+2%';
+  alts[0].scenarios.forEach((sc, j) => { if (Number(sc.rate_shock) > Number(alts[0].scenarios[maxShockIdx].rate_shock)) maxShockIdx = j; });
+  const costAtMaxShock = alt => Number(alt.scenarios[maxShockIdx].periodeomkostning);
+  const cheapestNow = alts[cheapestBarIdx];
+  const cheapestAtMaxShock = alts.reduce((best, alt) => costAtMaxShock(alt) < costAtMaxShock(best) ? alt : best, cheapestNow);
   let annotation = '';
-  const fixedIdx = ha.findIndex(a => /fast|fixed|obligation/i.test(a.alternative_label));
-  if (fixedIdx !== -1 && nAlts > 1) {
-    const fixedMax = Number(ha[fixedIdx].scenarios[maxShockIdx].periodeomkostning);
-    for (let fi = 0; fi < nAlts; fi++) {
-      if (fi === fixedIdx) continue;
-      const flexMax = Number(ha[fi].scenarios[maxShockIdx].periodeomkostning);
-      if (fixedMax < flexMax) {
-        annotation = '<div class="chart-annotation">Ved ' + maxShockLabel + ' rentestigning bliver det fastforrentede lån billigst — lavere periodeomkostning end ' + escapeHtml(ha[fi].alternative_label) + '.</div>';
-        break;
-      }
-    }
+  if (Number(alts[0].scenarios[maxShockIdx].rate_shock) > 0 && cheapestAtMaxShock !== cheapestNow) {
+    annotation = '<div class="chart-annotation">Ved en renteændring på ' + shockLabels[maxShockIdx] + ' er ' + escapeHtml(cheapestAtMaxShock.label) + ' billigst i stedet for ' + escapeHtml(cheapestNow.label) + '.</div>';
   }
 
   return '<div class="chart-card"><h3>Periodeomkostning efter ' + (currentInput ? currentInput.horizon_years : 5) + ' år — alle alternativer</h3>' + svg + legend + annotation + '</div>';
 }
 
 // ── Chart: Balance-over-time line chart ──
-async function renderBalanceChart(result) {
-  let schedules = [];
-  try {
-    const responses = await Promise.all(
-      result.alternatives.map((_, i) =>
-        fetch('/api/amortization/' + i, {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(currentInput),
-        }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      )
-    );
-    schedules = responses;
-  } catch (e) {
-    return '<div class="chart-card"><h3>Restgæld over tid</h3><div class="error" style="display:block">Kunne ikke hente amortiseringsplaner: ' + escapeHtml(e.message) + '</div></div>';
-  }
-
+function renderBalanceChart(result) {
+  const alts = result.alternatives;
   const W = 760, H = 340, M = {top: 20, right: 20, bottom: 50, left: 70};
   const chartW = W - M.left - M.right;
   const chartH = H - M.top - M.bottom;
 
-  // Gather all restgaeld values to find max
   let maxBal = 0;
-  schedules.forEach(sched => {
-    sched.years.forEach(y => {
+  alts.forEach(alt => {
+    alt.years.forEach(y => {
       const v = Number(y.restgaeld);
       if (v > maxBal) maxBal = v;
     });
   });
 
-  const xMax = 30;
+  const xMax = Math.max(30, ...alts.map(alt => alt.years.length));
   const yMaxRounded = Math.ceil(maxBal / 100000) * 100000;
 
   function xScale(year) { return ((year - 1) / (xMax - 1)) * chartW; }
@@ -1575,7 +1551,6 @@ async function renderBalanceChart(result) {
   let svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet">';
   svg += '<g transform="translate(' + M.left + ',' + M.top + ')">';
 
-  // Y-axis grid lines and labels
   const yTicks = 5;
   for (let t = 0; t <= yTicks; t++) {
     const yVal = yMaxRounded * t / yTicks;
@@ -1584,7 +1559,6 @@ async function renderBalanceChart(result) {
     svg += '<text class="axis-text" x="-8" y="' + (y + 3) + '" text-anchor="end">' + Math.round(yVal / 1000) + 'k</text>';
   }
 
-  // X-axis ticks every 5 years
   for (let yr = 1; yr <= xMax; yr += 5) {
     const x = xScale(yr);
     svg += '<text class="axis-text" x="' + x + '" y="' + (chartH + 18) + '" text-anchor="middle">' + yr + '</text>';
@@ -1593,47 +1567,40 @@ async function renderBalanceChart(result) {
     }
   }
 
-  // Lines and area fills for each alternative
-  schedules.forEach((sched, i) => {
-    const color = CHART_COLORS_HEX[i];
+  alts.forEach((alt, i) => {
+    const color = CHART_COLORS_HEX[i % CHART_COLORS_HEX.length];
     const colorClass = ALT_COLORS[i % ALT_COLORS.length];
 
-    // Build path points
-    const points = sched.years.map(y => ({
+    const points = alt.years.map(y => ({
       x: xScale(y.year),
       y: yScale(Number(y.restgaeld))
     }));
 
-    // Area fill (light)
     let areaPath = 'M' + points[0].x + ',' + chartH;
     points.forEach(p => { areaPath += ' L' + p.x + ',' + p.y; });
     areaPath += ' L' + points[points.length - 1].x + ',' + chartH + ' Z';
     svg += '<path d="' + areaPath + '" fill="' + color + '" opacity="0.05" />';
 
-    // Line
     let linePath = 'M' + points[0].x + ',' + points[0].y;
     for (let p = 1; p < points.length; p++) {
       linePath += ' L' + points[p].x + ',' + points[p].y;
     }
     svg += '<path d="' + linePath + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />';
-    svg += '<title>' + escapeHtml(sched.alternative_label) + '</title>';
+    svg += '<title>' + escapeHtml(alt.label) + '</title>';
 
-    // End point dot
     const last = points[points.length - 1];
     svg += '<circle cx="' + last.x + '" cy="' + last.y + '" r="3" fill="' + color + '" />';
   });
 
-  // Axes
   svg += '<line class="axis-line" x1="0" y1="' + chartH + '" x2="' + chartW + '" y2="' + chartH + '" />';
   svg += '<line class="axis-line" x1="0" y1="0" x2="0" y2="' + chartH + '" />';
   svg += '<text class="axis-text" x="' + (chartW / 2) + '" y="' + (chartH + 38) + '" text-anchor="middle">År</text>';
   svg += '<text class="axis-text" transform="rotate(-90,' + (-50) + ',' + (chartH / 2) + ')" x="' + (-50) + '" y="' + (chartH / 2) + '" text-anchor="middle">Restgæld (kr.)</text>';
   svg += '</g></svg>';
 
-  // Legend
   let legend = '<div class="chart-legend">';
-  schedules.forEach((sched, i) => {
-    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + CHART_COLORS_HEX[i] + '"></span>' + escapeHtml(sched.alternative_label) + '</div>';
+  alts.forEach((alt, i) => {
+    legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:' + CHART_COLORS_HEX[i % CHART_COLORS_HEX.length] + '"></span>' + escapeHtml(alt.label) + '</div>';
   });
   legend += '</div>';
 

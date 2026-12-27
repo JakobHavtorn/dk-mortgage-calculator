@@ -4,28 +4,70 @@ Guide for AI agents working on this repository.
 
 ## Project overview
 
-boligregner-os is an open-source Danish realkredit (mortgage) calculator. It compares financing alternatives (F3/F5 flexlån, fixed-rate obligations, T-lån, afdragsfrihed) with 5-year horizon analysis under configurable rate-shock scenarios.
+dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator. It compares financing alternatives (F3/F5 flexlån, fixed-rate obligations, T-lån, afdragsfrihed) with 5-year horizon analysis under configurable rate-shock scenarios.
 
 ## Architecture
 
-**Deep module design.** The engine (`engine.py`) is the single source of truth: `calculate(CalculatorInput) -> CalculatorResult` and `amortization_schedule(input, alt_index) -> AmortizationSchedule`. Everything else is a thin adapter:
+**Deep module design.** The engine (`engine.py`) is the single source of truth: `calculate(CalculatorInput) -> CalculatorResult`. Each alternative in the result has its loans, its horizon scenarios and its yearly table. Everything else is a thin adapter:
 
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
-- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, POST /api/amortization/{n}, GET /api/presets, page routes
+- `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
+- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `templates/results.html` — Single-page frontend (inline CSS/JS, no build step)
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
-- `tests/test_engine.py` — Engine tests
+- `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
+- `tests/test_presets.py` — Tests of the preset builder
+- `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
+
+## Loan types and features
+
+### Hovedstol derivation
+
+All realkredit loans fall into two classes:
+
+- **Kontantlån** (F1/F3/F5, T, CITA/CIBOR/DESTR, and FIXED with `coupon_rate` set): hovedstol = kursværdi at par =
+  `round_up_1000(provenu + udst.omk)`. Amortization runs on this par hovedstol.
+  `obligationshovedstol` (the nominal bond amount) is tracked separately for bond
+  pricing and redemption. `kursvaerdi = hovedstol` (at par).
+- **Obligationslån** (FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
+  `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
+
+Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
+
+### Loan types
+
+- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
+- `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. A rate shock changes the rate and the payment from the first refinancing (`rate_fixed_until`), redemption at par.
+- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
+- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. `_annual_rate()` converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
+- `CIBOR` — CIBOR-referencerente: same structure as CITA, without the day count, and rate shocks start at the next quarter. Being phased out in favor of DESTR.
+- `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
+
+### Afdragsfrihed
+
+**Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `terminsydelse` and `monthly_ydelse_*` are the first payment, without afdrag; `monthly_ydelse_with_afdrag_before_tax` on the loan is the annuity payment after the IO period. Available on all loan types — a cross-cutting feature, not a loan type. For a T-lån, `fixed_monthly_ydelse` starts after the IO period, and the term is the IO years plus the time the payment needs, at most `maturity_years` in total.
 
 ## Key constraints
 
 ### Monetary values
-All monetary values in the engine are `Decimal`. Never use `float` for money. The `decimal` module's `ln()` and `ROUND_CEILING` are used for precision-critical calculations like `_solve_for_n()`.
+All monetary values in the engine are `Decimal`. Never use `float` for money. Every rente, bidrag, afdrag and restgæld after the first ydelse comes from one `_Schedule` per loan and rate change; do not amortize a loan anywhere else. Bidrag follows the restgæld, also in ÅOP.
+
+### Names
+Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
+
+### Strict input
+`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
+
+### Payment period
+`_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
 
 ### Backward compatibility
 New fields on Pydantic models must default to preserve existing behavior. Existing tests must pass unchanged. Existing presets must produce identical results.
+
+A default may change when the old result was wrong. The PR must then show the effect: the results before and after for each preset, and every existing test it edits.
 
 ### No external frontend dependencies
 Templates are self-contained HTML with inline CSS/JS. No CDN fonts, no npm, no JS libraries. The only external resource is the system font stack.
@@ -33,23 +75,42 @@ Templates are self-contained HTML with inline CSS/JS. No CDN fonts, no npm, no J
 ### Danish UI
 All user-facing text is in Danish. Number formatting uses `da-DK` locale. API endpoint names are in English; page routes match boligregner.dk's Danish URL structure (`/resultater/beregning`, `/resultater/alternativ/{n}`).
 
+### Calculation in the URL
+`results.html` and `alternative.html` pass the `CalculatorInput` between them in the URL fragment (`#beregning=<JSON>`). Treat it as untrusted input. Keep it in the fragment, not in the path or query: the browser does not send the fragment to the server, so the loan figures stay out of server logs.
+
 ### XSS prevention
 All dynamic content inserted into HTML must go through `escapeHtml()`. This includes labels, dates, and numeric values in attribute contexts.
 
-## Loan types
+### Do not
+- Do not add external dependencies to the frontend (no CDN, no npm)
+- Do not use `float` for monetary calculations in the engine
+- Do not change the `calculate()` interface signature
+- Do not modify http_server.py templates path logic (uses `Path(__file__).parent`)
+- Do not use `text-transform: uppercase` on labels (sentence case only)
+- Do not hardcode alternative count or color count — both are dynamic
+- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CITA/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
+- Do not treat bidrag as non-deductible for any realkredit loan type
+- Do not use `TaxDeduction.FLAT` outside comparisons with boligregner.dk; every reference case asks for it explicitly
 
-- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
-- `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. Rate shocks affect amortization rate, redemption at par.
-- `T` — T-lån: fixed monthly ydelse, variable duration. Rate shocks change duration, not payment. Negative amortization when payment < interest (balance grows).
-- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = reference_rate + margin.
-- `CIBOR` — CIBOR-referencerente: same structure as CITA, being phased out in favor of DESTR.
-- `DESTR` — Compounded overnight rate replacing CIBOR. Uses daily compounding converted to monthly equivalent.
+## Getting started
 
-## Special features
+### Package management
 
-- **Afdragsfrihed** (`interest_only_years`): Interest-only period at loan start. Principal=0 during IO, then annuity over remaining term. `ydelse_before_tax` reports the post-IO annuity payment.
-- **T-lån** (`fixed_ydelse`): `_solve_for_n()` computes duration from fixed payment. If payment doesn't cover interest, balance grows (negative amortization).
-- **CITA/CIBOR/DESTR** (`reference_rate`, `margin`): Rate = reference_rate + margin + bidragssats. Rate shocks apply to the reference rate, not the margin. Uses a constant-rate-per-scenario model (same as flexlån). DESTR uses daily compounding via `_daily_to_monthly()`.
+This project uses `uv` with the `uv_build` backend (not hatchling/pip). The `pyproject.toml` has `[tool.uv.build-backend]` with `module-name = "boligregner"` and `module-root = "src"`. Run `make install` to set up the dev environment and pre-commit hooks.
+
+### Running the server
+
+```bash
+uv sync --extra dev --reinstall
+uv run boligregner --port 8000
+```
+
+Or: `make server`.
+
+If `uv run boligregner` fails with ModuleNotFoundError, use:
+```bash
+PYTHONPATH=src uv run python -m boligregner.http_cli --port 8000
+```
 
 ## Testing
 
@@ -61,7 +122,45 @@ Or: `make test`.
 
 Tests verify annuity math, IRR, hovedstol derivation, ÅOP ordering, horizon scenarios, rate shock effects, fixed-obligation price sensitivity, afdragsfrihed, T-lån, CITA/CIBOR/DESTR rate paths, and preset smoke tests.
 
-## Commit conventions
+### Correctness report
+
+```bash
+uv run python scripts/correctness_report.py
+```
+
+Or: `make report`.
+
+Prints a table comparing engine output to the boligregner.dk reference cases defined in `REFERENCE_CASES` (in `tests/test_engine.py`). Shows absolute and relative deviation per metric. Complements the unit tests, which assert pass/fail within tolerances — the report shows the magnitude of each gap, useful when iterating on correctness.
+
+## Documentation
+
+The `docs/` directory contains the following markdown documents. All have YAML
+frontmatter (`status`, `created_at`, `last_updated`) — update `last_updated` when
+making material changes.
+
+| File | Status | Purpose |
+|------|--------|---------|
+| `danish-mortgage-concepts.md` | reference | Domain knowledge about the Danish mortgage system. **Not an engine reference** — describes concepts the engine may not implement. |
+| `engine-coverage.md` | active | Maps concepts from the guide to what the engine implements (✅) and does not (❌). |
+| `market-data-sources.md` | research | Open-access data sources for live rates, bond prices, and bidragssatser. |
+| `market-data-plan.md` | planning | Design plan for live market data integration. Not yet implemented. |
+| `correctness-gaps.md` | active | Remaining deviations from boligregner.dk reference cases. |
+
+### When to update docs
+
+- **Add or change a `LoanType` or loan feature**: update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
+- **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/test_engine.py` as `REFERENCE_CASES` dicts.
+- **Add or change a market data source**: update `market-data-sources.md` and `market-data-plan.md`.
+- **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.
+
+### What NOT to do with docs
+
+- Do not edit `danish-mortgage-concepts.md` to match engine behavior — it is a domain knowledge source, not an engine reference.
+- Do not create a new doc without YAML frontmatter.
+
+## Conventions
+
+### Commit conventions
 
 Use [Conventional Commits](https://www.conventionalcommits.org/) for all commit messages and PR titles:
 
@@ -82,35 +181,7 @@ Rules:
 - PR title matches the commit convention (same format)
 - Squash-merge commits get the PR title as their message
 
-
-## Running the server
-
-```bash
-uv sync --extra dev --reinstall
-uv run boligregner --port 8000
-```
-
-Or: `make server`.
-
-If `uv run boligregner` fails with ModuleNotFoundError, use:
-```bash
-PYTHONPATH=src uv run python -m boligregner.http_cli --port 8000
-```
-
-## Diagrams
+### Diagrams
 
 Prefer `mermaid` code blocks for diagrams over ASCII art. Mermaid renders on GitHub
 and in most Markdown viewers; ASCII art breaks alignment across fonts and is hard to maintain.
-
-## Package management
-
-This project uses `uv` with the `uv_build` backend (not hatchling/pip). The `pyproject.toml` has `[tool.uv.build-backend]` with `module-name = "boligregner"` and `module-root = "src"`. Run `make install` to set up the dev environment and pre-commit hooks.
-
-## What NOT to do
-
-- Do not add external dependencies to the frontend (no CDN, no npm)
-- Do not use `float` for monetary calculations in the engine
-- Do not change the `calculate()` interface signature
-- Do not modify http_server.py templates path logic (uses `Path(__file__).parent`)
-- Do not use `text-transform: uppercase` on labels (sentence case only)
-- Do not hardcode alternative count or color count — both are dynamic

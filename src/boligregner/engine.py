@@ -4,13 +4,14 @@ Interface: calculate(CalculatorInput) -> CalculatorResult
   One function. Two types. All Danish realkredit math hidden behind it.
 
 Implementation:
-  - hovedstol derivation from desired provenu (inverts price + costs)
-  - annuity amortization (level-payment mortgage math)
+  - hovedstol derivation from desired provenu (inverts kurs + costs)
+  - one schedule per loan and rate change, see _Schedule
   - ÅOP via IRR on the net cash-flow stream (Newton's method)
-  - 5-year horizon: amortize N months, shock the rate, amortize remainder
-  - bond payoff at horizon (redemption_price × restgæld / 100)
-  - periodeomkostning = ydelse_total + indfrielse − provenu (after tax)
-  - interest-tax deduction (rentefradrag) at the marginal tax rate
+  - horizon: change the rate when the loan is refinanced, sum the payments,
+    redeem the loan
+  - bond payoff at horizon (indfrielseskurs × restgæld / 100)
+  - periodeomkostning = ydelse_total_after_tax + indfrielse − provenu
+  - tax deduction (rentefradrag) of interest + bidrag, see _TaxRule
 
 All monetary values are Decimal for reproducibility.
 """
@@ -18,15 +19,19 @@ All monetary values are Decimal for reproducibility.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_CEILING, Decimal, getcontext
+from typing import NamedTuple
 
 from .models import (
-    LTV_BRACKETS,
+    REFERENCE_RATE_TYPES,
+    TAX_NEDSLAG,
+    TAX_NEDSLAG_LIMITS,
     AlternativeSummary,
+    AmortizationYear,
     CalculatorInput,
     CalculatorResult,
-    HorizonAnalysis,
     LoanComponent,
     LoanComponentResult,
     LoanSpec,
@@ -41,142 +46,12 @@ _TWELVE = Decimal(12)
 _HUNDRED = Decimal(100)
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
-
-
-# ─── Presets: ready-made loan alternatives matching boligregner.dk ─────
-
-
-def _make_alt(
-    label: str,
-    realkredit_type: LoanType,
-    realkredit_rate: Decimal,
-    realkredit_price: Decimal,
-    bank_rate: Decimal,
-    bank_share: Decimal,
-    issue_pct: Decimal,
-    realkredit_bidrag: Decimal = Decimal("0.006"),
-    bank_bidrag: Decimal = Decimal(0),
-    interest_only_years: int = 0,
-    fixed_ydelse: Decimal | None = None,
-    reference_rate: Decimal | None = None,
-    margin: Decimal | None = None,
-) -> FinancingAlternative:  # type: ignore[name-defined]
-    """Build a two-component alternative (realkredit + bank)."""
-    from .models import FinancingAlternative
-
-    realkredit_kwargs: dict = dict(
-        component=LoanComponent.REALKREDIT,
-        loan_type=realkredit_type,
-        rate=realkredit_rate,
-        price=realkredit_price,
-        maturity_years=30,
-        issue_costs_pct=issue_pct,
-        bidragssats=realkredit_bidrag,
-        provenu_share=_ONE - bank_share,
-    )
-    if interest_only_years:
-        realkredit_kwargs["interest_only_years"] = interest_only_years
-    if fixed_ydelse is not None:
-        realkredit_kwargs["fixed_ydelse"] = fixed_ydelse
-    if reference_rate is not None:
-        realkredit_kwargs["reference_rate"] = reference_rate
-    if margin is not None:
-        realkredit_kwargs["margin"] = margin
-
-    return FinancingAlternative(
-        label=label,
-        components=[
-            LoanSpec(**realkredit_kwargs),
-            LoanSpec(
-                component=LoanComponent.BANK,
-                loan_type=LoanType.F1,  # banklån: 1-årlig variabel
-                rate=bank_rate,
-                price=Decimal(100),
-                maturity_years=30,
-                issue_costs_pct=Decimal(0),
-                provenu_share=bank_share,
-                payments_per_year=12,  # bank loans pay monthly
-            ),
-        ],
-    )
-
-
-def _make_realkredit_only_alt(
-    label: str,
-    realkredit_type: LoanType,
-    realkredit_rate: Decimal,
-    realkredit_price: Decimal,
-    issue_pct: Decimal,
-    realkredit_bidrag: Decimal = Decimal("0.006"),
-    interest_only_years: int = 0,
-    fixed_ydelse: Decimal | None = None,
-    reference_rate: Decimal | None = None,
-    margin: Decimal | None = None,
-) -> FinancingAlternative:  # type: ignore[name-defined]
-    """Build a single-component realkredit-only alternative (no bank loan)."""
-    from .models import FinancingAlternative
-
-    realkredit_kwargs: dict = dict(
-        component=LoanComponent.REALKREDIT,
-        loan_type=realkredit_type,
-        rate=realkredit_rate,
-        price=realkredit_price,
-        maturity_years=30,
-        issue_costs_pct=issue_pct,
-        bidragssats=realkredit_bidrag,
-        provenu_share=_ONE,
-    )
-    if interest_only_years:
-        realkredit_kwargs["interest_only_years"] = interest_only_years
-    if fixed_ydelse is not None:
-        realkredit_kwargs["fixed_ydelse"] = fixed_ydelse
-    if reference_rate is not None:
-        realkredit_kwargs["reference_rate"] = reference_rate
-    if margin is not None:
-        realkredit_kwargs["margin"] = margin
-
-    return FinancingAlternative(
-        label=label,
-        components=[LoanSpec(**realkredit_kwargs)],
-    )
-
-
-PRESETS: dict[str, CalculatorInput] = {
-    "default": CalculatorInput(
-        desired_provenu=Decimal(2500000),
-        start_date=date(2026, 10, 2),
-        horizon_years=5,
-        tax_rate=Decimal("0.336"),
-        alternatives=[
-            # Alt 1: 30-yr DESTR
-            _make_realkredit_only_alt(
-                label="30 år DESTR",
-                realkredit_type=LoanType.DESTR,
-                realkredit_rate=Decimal("0.0340"),  # total = reference + margin
-                realkredit_price=Decimal(100),
-                issue_pct=Decimal("0.0177"),
-                reference_rate=Decimal("0.0315"),
-                margin=Decimal("0.0025"),
-            ),
-            # Alt 2: 30-yr F1 flexlån
-            _make_realkredit_only_alt(
-                label="30 år F1",
-                realkredit_type=LoanType.F1,
-                realkredit_rate=Decimal("0.036"),
-                realkredit_price=Decimal(100),  # par for flexlån
-                issue_pct=Decimal("0.0177"),
-            ),
-            # Alt 3: 30-yr 4% obligation
-            _make_realkredit_only_alt(
-                label="30 år 4% obligation",
-                realkredit_type=LoanType.FIXED,
-                realkredit_rate=Decimal("0.04"),  # 4% coupon
-                realkredit_price=Decimal("94.52"),  # trading at discount
-                issue_pct=Decimal("0.0171"),
-            ),
-        ],
-    ),
-}
+_DAYS_360 = Decimal(360)
+_DAYS_365 = Decimal(365)
+_DAYS_PER_YEAR = Decimal("365.25")
+_DEFAULT_PREPAYMENT_PREMIUM = Decimal("0.005")
+# A smaller restgæld (kr.) is a rounding error of the annuity, not debt.
+_PAID_OFF = Decimal("0.005")
 
 
 # ─── Core amortization primitives ───────────────────────────────────
@@ -192,16 +67,26 @@ def _monthly_rate(annual_rate: Decimal) -> Decimal:
     return _periodic_rate(annual_rate, 12)
 
 
-def _effective_rate(spec: LoanSpec) -> Decimal:
-    """Effective annual rate for amortization/ÅOP: rate + bidragssats.
+def _per_month(payment: Decimal, ppy: int) -> Decimal:
+    """Monthly amount (kr./md) of a payment made ppy times a year.
 
-    For CITA/CIBOR/DESTR the rate field is auto-computed as reference_rate + margin
-    by the model validator, so this is always consistent with _rate_path().
+    The engine amortizes per payment period. Every ydelse in a result is
+    monthly, so loans with different periods can be added and compared.
     """
-    return spec.rate + spec.bidragssats
+    return payment * Decimal(ppy) / _TWELVE
 
 
-# ─── Rate-path abstraction: universal per-month rate array ──────────
+def _amortization_rate(spec: LoanSpec) -> Decimal:
+    """The rate used for annuity payment and amortization schedule."""
+    return spec.nominal_rate
+
+
+def _effective_rate(spec: LoanSpec) -> Decimal:
+    """Effective annual rate: amortization_rate + bidragssats."""
+    return _amortization_rate(spec) + spec.bidragssats
+
+
+# ─── Rates ───────────────────────────────────────────────────────────
 
 
 def _daily_to_monthly(annual_rate: Decimal) -> Decimal:
@@ -213,74 +98,57 @@ def _daily_to_monthly(annual_rate: Decimal) -> Decimal:
     return (_ONE + annual_rate / Decimal(360)) ** 30 - _ONE
 
 
-def _rate_path(
-    spec: LoanSpec, shock: Decimal, n_months: int, ppy: int = 12
-) -> list[Decimal]:
-    """Return a per-month effective annual rate array for n_months.
+def _annual_rate(spec: LoanSpec, shock: Decimal) -> Decimal:
+    """The nominal annual rate of a loan after a renteændring, without bidrag.
 
-    - FIXED: constant (shock doesn't affect amortization rate, only bond price)
-    - F1/F3/F5/T: constant with shock applied to the effective rate
-    - CITA/CIBOR/DESTR: constant with shock applied to reference_rate only
-      (not margin). Uses a constant-rate-per-scenario model (same as flexlån).
-    - DESTR: the reference rate is daily-compounded, converted to a monthly
-      equivalent via _daily_to_monthly().
-
-    When bidrag_model == "split", bidragssats is excluded from the returned rates
-    (it's charged separately as a fixed amount on the original hovedstol).
-    When bidrag_model == "compounded" (default), the rates include bidragssats.
-    Negative rates are valid (Danish reference rates were negative in the 2010s).
+    CITA is quoted for a year of 360 days, but the loan accrues over 365.
     """
-    # In split mode, bidrag is excluded from rates (charged separately)
-    bidrag = spec.bidragssats if spec.bidrag_model == "compounded" else _ZERO
-    ref_types = (LoanType.CITA, LoanType.CIBOR, LoanType.DESTR)
-
-    if spec.loan_type not in ref_types:
-        # FIXED: shock doesn't affect amortization rate
-        # F1/F3/F5/T: shock applies to the full effective rate
-        if spec.loan_type == LoanType.FIXED:
-            rate = spec.rate + bidrag
-        else:
-            rate = spec.rate + bidrag + shock
-        return [rate] * n_months
-
-    # CITA/CIBOR/DESTR: rate = (reference + shock) + margin + bidrag
-    ref = spec.reference_rate  # type: ignore[union-attr]
-    margin = spec.margin  # type: ignore[union-attr]
-    shocked_ref = ref + shock
+    if spec.loan_type == LoanType.FIXED:
+        return spec.nominal_rate
+    if spec.loan_type not in REFERENCE_RATE_TYPES:
+        return spec.nominal_rate + shock
+    reference_rate = spec.reference_rate + shock
     if spec.loan_type == LoanType.DESTR:
-        # DESTR: convert daily-compounded reference to a monthly equivalent,
-        # then annualize so the engine can divide by 12 to recover the monthly
-        # rate.  monthly_equiv = (1 + ref/360)^30 - 1; annual = monthly_equiv * 12.
-        # Dividing by 12 recovers monthly_equiv, preserving the compounding.
-        monthly_equiv = _daily_to_monthly(shocked_ref)
-        rate = monthly_equiv * _TWELVE + margin + bidrag
-    else:
-        # CITA/CIBOR: simple annual rate
-        rate = shocked_ref + margin + bidrag
-    return [rate] * n_months
+        reference_rate = _daily_to_monthly(reference_rate) * _TWELVE
+    elif spec.loan_type == LoanType.CITA:
+        reference_rate = reference_rate * _DAYS_360 / _DAYS_365
+    return reference_rate + spec.margin
 
 
-def _rate_path_compounded(
-    spec: LoanSpec, n_months: int, ppy: int = 12
-) -> list[Decimal]:
-    """Return a rate path always including bidragssats (compounded model).
+# ─── When the rate changes ───────────────────────────────────────────
 
-    Used for ÅOP computation regardless of bidrag_model, since ÅOP must
-    reflect the full effective cost (rate + bidrag) to match boligregner.dk.
-    """
-    eff = _effective_rate(spec)
-    ref_types = (LoanType.CITA, LoanType.CIBOR, LoanType.DESTR)
-    if spec.loan_type not in ref_types:
-        return [eff] * n_months
-    # CITA/CIBOR/DESTR: rate = reference + margin + bidrag
-    ref = spec.reference_rate  # type: ignore[union-attr]
-    margin = spec.margin  # type: ignore[union-attr]
-    if spec.loan_type == LoanType.DESTR:
-        monthly_equiv = _daily_to_monthly(ref)
-        rate = monthly_equiv * _TWELVE + margin + spec.bidragssats
-    else:
-        rate = ref + margin + spec.bidragssats
-    return [rate] * n_months
+_YEARS_AT_ONE_RATE = {LoanType.F1: 1, LoanType.F3: 3, LoanType.F5: 5, LoanType.T: 1}
+_MONTHS_BETWEEN_FIXINGS = {LoanType.CITA: 6, LoanType.CIBOR: 3}
+
+
+def _add_years(start: date, years: int) -> date:
+    """The anniversary of start; 1 March for 29 February in a common year."""
+    try:
+        return start.replace(year=start.year + years)
+    except ValueError:
+        return date(start.year + years, 3, 1)
+
+
+def _rate_fixed_until(spec: LoanSpec, start: date) -> date | None:
+    """The date of the first rate change. None when no date applies."""
+    if spec.rate_fixed_until is not None:
+        return spec.rate_fixed_until
+    if spec.loan_type in _YEARS_AT_ONE_RATE:
+        return _add_years(start, _YEARS_AT_ONE_RATE[spec.loan_type])
+    if spec.loan_type in _MONTHS_BETWEEN_FIXINGS:
+        months = _MONTHS_BETWEEN_FIXINGS[spec.loan_type]
+        month = ((start.month - 1) // months + 1) * months + 1
+        return date(start.year + month // 12, month % 12, 1)
+    return None
+
+
+def _payments_at_first_rate(spec: LoanSpec, start: date) -> int:
+    """The number of payments before the first rate change, to the nearest one."""
+    until = _rate_fixed_until(spec, start)
+    if until is None:
+        return 0
+    years = Decimal((until - start).days) / _DAYS_PER_YEAR
+    return round(years * spec.payments_per_year)
 
 
 def _annuity_payment(
@@ -298,168 +166,229 @@ def _annuity_payment(
     return hovedstol * monthly_rate * pow_n / (pow_n - Decimal(1))
 
 
-def _solve_for_n(hovedstol: Decimal, monthly_rate: Decimal, payment: Decimal) -> int:
-    """Solve for the number of months to amortize hovedstol at monthly_rate with fixed payment.
-
-    From the annuity formula: payment = hovedstol * r * (1+r)^n / ((1+r)^n - 1)
-    Solve for n: n = -ln(1 - hovedstol*r/payment) / ln(1+r)
-
-    If payment <= hovedstol * r (payment doesn't cover interest), return -1 (never pays off).
-    Uses Decimal.ln() for precision — no float contamination.
-    """
-    if payment <= _ZERO:
-        return -1
-    if monthly_rate == _ZERO:
-        n = hovedstol / payment
-        return int(n.to_integral_value(rounding=ROUND_CEILING))
-    interest = hovedstol * monthly_rate
-    if payment <= interest:
-        return -1
-    ratio = _ONE - interest / payment
-    if ratio <= _ZERO:
-        return -1
-    # Decimal.ln() preserves precision (getcontext().prec = 28)
-    n_dec = -ratio.ln() / (_ONE + monthly_rate).ln()
-    n_ceil = int(n_dec.to_integral_value(rounding=ROUND_CEILING))
-    # Verify: if balance after n_ceil-1 months is already ~0, use n_ceil-1
-    if n_ceil > 1:
-        balance = hovedstol
-        r = monthly_rate
-        for _ in range(n_ceil - 1):
-            interest = balance * r
-            principal = payment - interest
-            if principal <= _ZERO:
-                break
-            balance -= principal
-            if balance <= _ZERO:
-                return n_ceil - 1
-    return n_ceil
+def _periods(spec: LoanSpec) -> int:
+    """The number of payments in maturity_years."""
+    return int(_qceil(spec.maturity_years * Decimal(spec.payments_per_year)))
 
 
 def _amortize(
     hovedstol: Decimal,
-    rate_path: list[Decimal],
-    n_months: int,
-    interest_only_months: int = 0,
-    payment: Decimal | None = None,
-    ppy: int = 12,
-    bidragssats: Decimal = _ZERO,
-    bidrag_model: str = "compounded",
+    annual_rates: list[Decimal],
+    ppy: int,
+    interest_only_periods: int = 0,
+    fixed_payment: Decimal | None = None,
 ) -> Iterator[tuple[Decimal, Decimal, Decimal]]:
-    """Yield (interest, principal, balance) for each period of an annuity loan.
+    """Yield (interest, principal, balance) per period until the loan is paid off.
 
-    rate_path: per-period *annual* effective rates (including bidragssats
-        when bidrag_model == "compounded"; nominal rate only when "split").
-        The periodic rate for period i is rate_path[i] / ppy.
-    interest_only_months: if > 0, the first N periods are interest-only
-        (principal=0, balance unchanged).  The annuity payment is then
-        computed over the remaining periods with the same balance.
-    payment: if provided (T-lån mode), use this fixed periodic payment
-        instead of computing it from n_months.  Amortize until balance
-        reaches ~0 or n_months is exhausted.
-
-    Since rate paths are constant per scenario, the payment is computed once
-    at the start and never changes.
-
-    interest  = balance * periodic_rate
-    principal = payment − interest
-    balance  -= principal
-
-    When bidrag_model == "split", the rate_path excludes bidragssats (nominal
-    rate only), and the annuity payment is computed at the nominal rate.  The
-    bidrag charge (bidragssats * hovedstol / ppy) is NOT part of the yield —
-    it's tracked separately by the caller.  The interest and principal here
-    are purely the annuity amortization at the nominal rate.
+    annual_rates: the nominal annual rate of each period of the full term. When
+        it changes, the payment changes to the annuity over the periods left.
+    interest_only_periods: the first periods have no principal; the annuity then
+        runs over the rest.
+    fixed_payment: the agreed T-lån payment. It rises only when it is too low to
+        pay off the loan within the term, and the loan can end early, with a
+        smaller last payment.
     """
     balance = hovedstol
-
-    # Determine the initial periodic payment (for non-T-lån)
-    if payment is None:
-        amort_months = n_months - interest_only_months
-        r0 = _periodic_rate(rate_path[0], ppy) if rate_path else _ZERO
-        current_payment = (
-            _annuity_payment(hovedstol, r0, amort_months)
-            if amort_months > 0
-            else hovedstol * r0
-        )
-    else:
-        current_payment = payment
-
-    for month_idx in range(n_months):
-        annual_r = rate_path[month_idx] if month_idx < len(rate_path) else rate_path[-1]
-        r = _periodic_rate(annual_r, ppy)
+    payment = fixed_payment
+    last_rate: Decimal | None = None
+    for i, annual_rate in enumerate(annual_rates):
+        if balance == _ZERO:
+            return
+        r = _periodic_rate(annual_rate, ppy)
+        if annual_rate != last_rate:
+            periods = len(annual_rates) - max(i, interest_only_periods)
+            annuity = _annuity_payment(balance, r, periods)
+            payment = annuity if fixed_payment is None else max(payment, annuity)
+            last_rate = annual_rate
         interest = balance * r
-
-        if month_idx < interest_only_months:
-            # Interest-only period
-            yield interest, _ZERO, balance
-            continue
-
-        if balance <= _ZERO:
-            yield _ZERO, _ZERO, _ZERO
-            continue
-
-        principal = current_payment - interest
-
-        if principal < _ZERO:
-            # Payment doesn't cover interest — balance grows (T-lån under shock)
-            balance += interest - current_payment
-            yield interest, _ZERO, balance
-            continue
-
+        principal = _ZERO
+        if i >= interest_only_periods:
+            principal = payment - interest
+            if balance - principal < _PAID_OFF:
+                principal = balance
         balance -= principal
-        if balance < _ZERO:
-            # Final payment overpays slightly — clamp to zero
-            principal = principal + balance
-            balance = _ZERO
         yield interest, principal, balance
 
 
-# ─── Hovedstol derivation: invert price + costs to hit desired provenu ─
+# ─── The schedule of one loan ────────────────────────────────────────
+
+
+class _Termin(NamedTuple):
+    """One payment on a loan, before tax, and the restgæld after it."""
+
+    rente: Decimal
+    bidrag: Decimal
+    afdrag: Decimal
+    restgaeld: Decimal
+
+    @property
+    def deductible(self) -> Decimal:
+        """The part of the payment with a tax value."""
+        return self.rente + self.bidrag
+
+    @property
+    def ydelse(self) -> Decimal:
+        return self.rente + self.bidrag + self.afdrag
+
+
+@dataclass(frozen=True)
+class _Schedule:
+    """Every payment on one loan, up to and including the one that pays it off.
+
+    ÅOP, the horizon and the yearly table read from it, so a loan has ended when
+    its payments have: no rente, bidrag, ydelse or restgæld remains.
+    """
+
+    hovedstol: Decimal
+    payments_per_year: int
+    payments: list[_Termin]
+
+    @classmethod
+    def of(
+        cls,
+        spec: LoanSpec,
+        hovedstol: Decimal,
+        shock: Decimal = _ZERO,
+        payments_before_shock: int = 0,
+    ) -> _Schedule:
+        """The schedule of a loan whose rate changes by ``shock`` after some payments."""
+        ppy = spec.payments_per_year
+        n = _periods(spec)
+        before = min(payments_before_shock, n)
+        periods = _amortize(
+            hovedstol,
+            [_annual_rate(spec, _ZERO)] * before
+            + [_annual_rate(spec, shock)] * (n - before),
+            ppy,
+            interest_only_periods=spec.interest_only_years * ppy,
+            fixed_payment=(
+                spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
+                if spec.fixed_monthly_ydelse is not None
+                else None
+            ),
+        )
+        bidragssats = _periodic_rate(spec.bidragssats, ppy)
+        return cls(
+            hovedstol,
+            ppy,
+            [
+                # Bidrag, like rente, is on the restgæld before the payment
+                _Termin(rente, bidragssats * (restgaeld + afdrag), afdrag, restgaeld)
+                for rente, afdrag, restgaeld in periods
+            ],
+        )
+
+    @property
+    def maturity_years(self) -> Decimal:
+        return Decimal(len(self.payments)) / Decimal(self.payments_per_year)
+
+    def year(self, year: int) -> list[_Termin]:
+        """The payments in one year; the first year is 1."""
+        ppy = self.payments_per_year
+        return self.payments[(year - 1) * ppy : year * ppy]
+
+    def restgaeld_after(self, years: int) -> Decimal:
+        paid = self.payments[: years * self.payments_per_year]
+        return paid[-1].restgaeld if paid else self.hovedstol
+
+    def first_payment_after(self, years: int) -> _Termin | None:
+        """None when the loan is paid off by then."""
+        return next(iter(self.payments[years * self.payments_per_year :]), None)
+
+
+# ─── Hovedstol derivation: invert kurs + costs to hit desired provenu ─
+
+
+def _is_kontantlaan(spec: LoanSpec) -> bool:
+    """True when amortization runs on kontantlånshovedstol (at par).
+
+    Kontantlån (flexlån, reference-rate, T-lån) amortize on the mortgage
+    amount (provenu + udst.omk). A FIXED bond with coupon_rate set (deep-discount
+    refinance) also uses the kontantlån path — the borrower amortizes on the cash
+    received, not the bond face value.
+    """
+    if spec.loan_type in (
+        LoanType.F1,
+        LoanType.F3,
+        LoanType.F5,
+        LoanType.T,
+        LoanType.CITA,
+        LoanType.CIBOR,
+        LoanType.DESTR,
+    ):
+        return True
+    return spec.loan_type == LoanType.FIXED and spec.coupon_rate is not None
 
 
 def _hovedstol_for_provenu(
     desired_provenu: Decimal,
-    price: Decimal,
-    issue_costs_pct: Decimal,
-    issue_costs_nominal: Decimal | None = None,
-) -> Decimal:
-    """Given a desired net cash (provenu), derive the gross hovedstol.
+    kurs: Decimal,
+    udstedelsesomkostninger_pct: Decimal,
+    udstedelsesomkostninger_kr: Decimal | None = None,
+    *,
+    kontantlaan: bool = False,
+) -> tuple[Decimal, Decimal, Decimal]:
+    """Derive (hovedstol, obligationshovedstol, unrounded hovedstol) from the provenu.
 
-    Percentage mode (issue_costs_pct set, nominal None):
+    For kontantlån (kontantlaan=True): hovedstol is derived at par (kurs=100).
+        hovedstol = round_up_1000(provenu + udst.omk)
+        obligationshovedstol = round_up_1000((provenu + udst.omk) / (kurs/100))
+
+    For obligationslån (kontantlaan=False): hovedstol = obligationshovedstol.
+        hovedstol = obligationshovedstol = round_up_1000((provenu + udst.omk) / (kurs/100))
+
+    Percentage mode (udstedelsesomkostninger_pct set, _kr None):
         provenu = hovedstol * P/100 − hovedstol * c
                 = hovedstol * (P/100 − c)
         → hovedstol = provenu / (P/100 − c)
 
-    Nominal mode (issue_costs_nominal set):
+    Nominal mode (udstedelsesomkostninger_kr set):
         provenu = hovedstol * P/100 − nominal
         → hovedstol = (provenu + nominal) / (P/100)
 
     Round up to nearest thousand (boligregner rounds to whole thousands).
     """
-    if issue_costs_nominal is not None and issue_costs_nominal > _ZERO:
-        price_factor = price / _HUNDRED
-        if price_factor <= _ZERO:
+    if kontantlaan:
+        if (
+            udstedelsesomkostninger_kr is not None
+            and udstedelsesomkostninger_kr > _ZERO
+        ):
+            raw_hoved = desired_provenu + udstedelsesomkostninger_kr
+        else:
+            net_factor = _ONE - udstedelsesomkostninger_pct
+            if net_factor <= _ZERO:
+                raise ValueError(
+                    f"Issue costs {udstedelsesomkostninger_pct} >= 1.0; "
+                    "cannot derive kontantlån hovedstol"
+                )
+            raw_hoved = desired_provenu / net_factor
+        hovedstol = _qceil(raw_hoved / Decimal(1000)) * Decimal(1000)
+
+        raw_oblig = raw_hoved / (kurs / _HUNDRED)
+        obligationshovedstol = _qceil(raw_oblig / Decimal(1000)) * Decimal(1000)
+        return hovedstol, obligationshovedstol, raw_hoved
+
+    if udstedelsesomkostninger_kr is not None and udstedelsesomkostninger_kr > _ZERO:
+        kurs_factor = kurs / _HUNDRED
+        if kurs_factor <= _ZERO:
             raise ValueError(
-                f"Price {price} must be positive to derive hovedstol with nominal issue costs"
+                f"Kurs {kurs} must be positive to derive hovedstol with nominal issue costs"
             )
-        raw = (desired_provenu + issue_costs_nominal) / price_factor
+        raw = (desired_provenu + udstedelsesomkostninger_kr) / kurs_factor
     else:
-        net_factor = price / _HUNDRED - issue_costs_pct
+        net_factor = kurs / _HUNDRED - udstedelsesomkostninger_pct
         if net_factor <= _ZERO:
             raise ValueError(
-                f"Price {price} minus issue costs {issue_costs_pct} yields non-positive provenu; "
+                f"Kurs {kurs} minus issue costs {udstedelsesomkostninger_pct} yields non-positive provenu; "
                 "cannot derive hovedstol"
             )
         raw = desired_provenu / net_factor
-    # Round up to nearest 1000 (boligregner convention: afrunding til hele tusinder)
-    return _qceil(raw / Decimal(1000)) * Decimal(1000)
+    hovedstol = _qceil(raw / Decimal(1000)) * Decimal(1000)
+    return hovedstol, hovedstol, raw
 
 
 def _qceil(x: Decimal) -> Decimal:
     """Quantized ceiling: smallest integer >= x, returned as Decimal."""
-    from decimal import ROUND_CEILING
-
     return x.to_integral_value(rounding=ROUND_CEILING)
 
 
@@ -467,17 +396,15 @@ def _qceil(x: Decimal) -> Decimal:
 
 
 def _irr(
-    cashflows: list[Decimal], guess: Decimal = Decimal("0.05"), tol: int = 30
+    cashflows: list[Decimal], guess: Decimal = Decimal("0.01"), max_iterations: int = 30
 ) -> Decimal:
     """Internal rate of return via Newton's method on the NPV polynomial.
 
-    cashflows[0] is the inflow (loan disbursement, negative cost to lender
-    from borrower's perspective we treat as positive received); subsequent
-    flows are outflows (monthly payments, positive).  IRR finds r such that
-    NPV = Σ cf_i / (1+r)^i = 0.
+    cashflows[0] and the later flows have opposite signs: the borrower receives
+    the first and pays the rest. IRR finds r such that NPV = Σ cf_i / (1+r)^i = 0.
     """
     r = guess
-    for _ in range(tol):
+    for _ in range(max_iterations):
         npv = _ZERO
         dnpv = _ZERO
         for i, cf in enumerate(cashflows):
@@ -494,67 +421,66 @@ def _irr(
     return r
 
 
-def _aap(
-    hovedstol: Decimal,
-    rate_path: list[Decimal],
-    n_months: int,
-    net_disbursement: Decimal,
-    interest_only_months: int = 0,
-    payment: Decimal | None = None,
-    ppy: int = 12,
-    bidragssats: Decimal = _ZERO,
-    bidrag_model: str = "compounded",
-) -> Decimal:
+def _aap(kontant: Decimal, schedule: _Schedule) -> Decimal:
     """ÅOP (årlige omkostninger i procent) before tax.
 
-    Build a periodic cash-flow stream: +net_disbursement at t=0,
-    −payment each period.  IRR gives periodic rate; annualize × ppy.
-    net_disbursement is the actual cash received (kursværdi − omkostninger),
-    which for a discount obligation is less than hovedstol.
-
-    rate_path: per-period annual effective rates.  When payments vary
-        (resetting loans), the actual payment schedule is derived from
-        the rate path via _amortize and used for the cashflow.
-    interest_only_months: if > 0, the first N payments are interest-only.
-    payment: if provided (T-lån), use this fixed payment for all periods.
-    ppy: payments per year (12 monthly, 4 quarterly).
-    bidragssats: annual bidrag fee as a fraction of hovedstol (split mode only).
-    bidrag_model: "compounded" (default) or "split".  In split mode, the
-        cashflows include the bidrag charge (bidragssats * hovedstol / ppy)
-        so the IRR captures the full cost including bidrag.
+    The borrower receives kontant (kursværdi − omkostninger) and pays every
+    payment of the schedule. The IRR gives the periodic rate r; the result is
+    the effective annual rate (1 + r)^ppy − 1, as on boligregner.dk.
     """
-    r0 = _periodic_rate(rate_path[0], ppy) if rate_path else _ZERO
-    cfs: list[Decimal] = [net_disbursement]
-    # In split mode, bidrag is a separate fixed charge per period
-    bidrag_charge = (
-        bidragssats * hovedstol / Decimal(ppy)
-        if bidrag_model == "split" and bidragssats > _ZERO
-        else _ZERO
+    periodic_irr = _irr([kontant, *(-p.ydelse for p in schedule.payments)])
+    return (_ONE + periodic_irr) ** schedule.payments_per_year - _ONE
+
+
+# ─── Tax deduction (rentefradrag) ────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class _TaxRule:
+    """Tax value of the interest + bidrag that one alternative pays in a year.
+
+    The tax value is ``rate`` up to ``limit`` and ``rate`` minus the nedslag on
+    the rest. Without a limit, ``rate`` applies to every krone. The limit covers
+    all loans of the alternative together, so callers pass the sum over loans.
+    """
+
+    rate: Decimal
+    limit: Decimal | None
+
+    @classmethod
+    def from_input(cls, input: CalculatorInput) -> _TaxRule:
+        return cls(input.tax_rate, TAX_NEDSLAG_LIMITS[input.tax_deduction])
+
+    def average_rate(self, deductible_per_year: Decimal) -> Decimal:
+        """Tax value per krone of a year's interest + bidrag.
+
+        Each loan's share of the tax value is its own interest + bidrag times
+        this rate, so the shares add up to the total.
+        """
+        if self.limit is None or deductible_per_year <= self.limit:
+            return self.rate
+        rate_above_limit = max(self.rate - TAX_NEDSLAG, _ZERO)
+        above = deductible_per_year - self.limit
+        return (self.limit * self.rate + above * rate_above_limit) / deductible_per_year
+
+
+def _payments_after_tax(
+    payments: list[tuple[Decimal, Decimal]], tax: _TaxRule
+) -> list[Decimal]:
+    """After-tax monthly payment of each loan in one alternative.
+
+    payments: per loan (monthly payment, deductible part of it). The
+    deductible parts are annualized to test them against the yearly limit.
+    """
+    rate = tax.average_rate(
+        sum((deductible for _, deductible in payments), _ZERO) * _TWELVE
     )
+    return [payment - deductible * rate for payment, deductible in payments]
 
-    if payment is not None:
-        # T-lån: fixed payment for the actual number of periods
-        # In split mode, add bidrag charge to each cashflow
-        cfs += [-(payment + bidrag_charge)] * n_months
-    else:
-        # Derive the actual payment schedule from the rate path
-        # (handles interest-only, constant-rate-per-scenario, etc.)
-        periodic_flows = list(
-            _amortize(
-                hovedstol,
-                rate_path,
-                n_months,
-                interest_only_months=interest_only_months,
-                ppy=ppy,
-                bidragssats=bidragssats,
-                bidrag_model=bidrag_model,
-            )
-        )
-        for interest, principal, _ in periodic_flows:
-            cfs.append(-(interest + principal + bidrag_charge))
 
-    periodic_irr = _irr(cfs, guess=r0)
-    return periodic_irr * Decimal(ppy)
+def _first_deductible(spec: LoanSpec, hovedstol: Decimal) -> Decimal:
+    """Interest + bidrag in the first payment, per month."""
+    return hovedstol * _monthly_rate(_effective_rate(spec))
 
 
 # ─── Per-component computation ───────────────────────────────────────
@@ -565,106 +491,97 @@ def _compute_component(
     component_provenu: Decimal,
     tax_rate: Decimal,
 ) -> LoanComponentResult:
-    """Compute all per-component numbers from a LoanSpec + the provenu slice."""
-    hovedstol = _hovedstol_for_provenu(
-        component_provenu,
-        spec.price,
-        spec.issue_costs_pct,
-        spec.issue_costs_nominal,
-    )
+    """Compute all per-component numbers from a LoanSpec + the provenu slice.
 
-    kursvaerdi = hovedstol * spec.price / _HUNDRED
-    if spec.issue_costs_nominal is not None and spec.issue_costs_nominal > _ZERO:
-        udstedelse = spec.issue_costs_nominal
+    ``monthly_ydelse_after_tax`` uses ``tax_rate`` on all interest + bidrag. The yearly
+    limit depends on the other loans of the alternative; ``calculate()``
+    applies it once it knows them all.
+    """
+    kontantlaan = _is_kontantlaan(spec)
+    hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
+        component_provenu,
+        spec.kurs,
+        spec.udstedelsesomkostninger_pct,
+        spec.udstedelsesomkostninger_kr,
+        kontantlaan=kontantlaan,
+    )
+    par_capped = False
+    if spec.par_cap and hovedstol > component_provenu:
+        # Par cap: hovedstol at par (= provenu), bond issued at 100
+        hovedstol = component_provenu
+        obligationshovedstol = component_provenu
+        kursvaerdi = hovedstol
+        par_capped = True
+    elif kontantlaan:
+        kursvaerdi = hovedstol
     else:
-        udstedelse = hovedstol * spec.issue_costs_pct
+        # Obligationslån: kursværdi = unrounded hovedstol × kurs / 100
+        # boligregner.dk computes kursværdi from the unrounded hovedstol,
+        # not the rounded-to-1000 hovedstol, so kursværdi = provenu + udstedelse exactly.
+        kursvaerdi = raw_hovedstol * spec.kurs / _HUNDRED
+    if (
+        spec.udstedelsesomkostninger_kr is not None
+        and spec.udstedelsesomkostninger_kr > _ZERO
+    ):
+        udstedelse = spec.udstedelsesomkostninger_kr
+    else:
+        udstedelse = hovedstol * spec.udstedelsesomkostninger_pct
     kontant = kursvaerdi - udstedelse
 
     ppy = spec.payments_per_year
-    # In split mode, the rate path excludes bidrag (nominal rate only);
-    # the annuity is computed at the nominal rate and bidrag is a separate charge.
-    # In compounded mode, the rate path includes bidrag (existing behavior).
-    if spec.bidrag_model == "split":
-        annuity_rate = spec.rate
-        bidrag_charge = spec.bidragssats * hovedstol / Decimal(ppy)
-    else:
-        annuity_rate = _effective_rate(spec)
-        bidrag_charge = _ZERO
+    annuity_rate = _amortization_rate(spec)
+    bidrag_charge = spec.bidragssats * hovedstol / Decimal(ppy)
     r = _periodic_rate(annuity_rate, ppy)
-    n = spec.maturity_years * ppy
+    n = _periods(spec)
     io_months = spec.interest_only_years * ppy
 
-    # Build the rate path for amortization (split: nominal only; compounded: rate+bidrag)
-    rate_path = _rate_path(spec, _ZERO, n, ppy)
-    # ÅOP always uses the compounded rate path (rate + bidrag) to match boligregner.dk
-    aap_rate_path = (
-        rate_path
-        if spec.bidrag_model == "compounded"
-        else _rate_path_compounded(spec, n, ppy)
-    )
+    schedule = _Schedule.of(spec, hovedstol)
 
-    actual_maturity_years: Decimal | None = None
-
-    if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-        # T-lån: fixed payment, variable duration
-        ydelse_bs = spec.fixed_ydelse + bidrag_charge
-        actual_n = _solve_for_n(hovedstol, r, spec.fixed_ydelse)
-        if actual_n < 0:
-            actual_n = n  # fallback to nominal term
-        actual_maturity_years = Decimal(actual_n) / Decimal(ppy)
-        # After tax: first period's interest is tax-deductible
-        first_interest = hovedstol * r
-        ydelse_es = ydelse_bs - first_interest * tax_rate
-        aap = _aap(
-            hovedstol,
-            aap_rate_path,
-            actual_n,
-            kontant,
-            payment=spec.fixed_ydelse,
-            ppy=ppy,
-        )
-    elif io_months > 0:
-        # Afdragsfrihed: report the annuity payment over the remaining term
-        amort_months = n - io_months
-        annuity_payment = _annuity_payment(hovedstol, r, amort_months)
-        ydelse_bs = annuity_payment + bidrag_charge
-        first_interest = hovedstol * r
-        ydelse_es = ydelse_bs - first_interest * tax_rate
-        aap = _aap(
-            hovedstol,
-            aap_rate_path,
-            n,
-            kontant,
-            interest_only_months=io_months,
-            ppy=ppy,
-        )
-    else:
-        # Standard annuity (incl. CITA/CIBOR/DESTR)
-        annuity_payment = _annuity_payment(hovedstol, r, n)
-        ydelse_bs = annuity_payment + bidrag_charge
-        first_interest = hovedstol * r
-        ydelse_es = ydelse_bs - first_interest * tax_rate
-        aap = _aap(
-            hovedstol,
-            aap_rate_path,
-            n,
-            kontant,
-            ppy=ppy,
-        )
+    payment = _annuity_payment(hovedstol, r, n - io_months)
+    fixed_payment: Decimal | None = None
+    if spec.fixed_monthly_ydelse is not None:
+        # A T-lån must be paid off within maturity_years
+        agreed = spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
+        fixed_payment = payment = max(agreed, payment)
+    payment_with_afdrag: Decimal | None = None
+    if io_months > 0:
+        payment_with_afdrag = payment
+        payment = hovedstol * r
+    terminsydelse = payment + bidrag_charge
+    ydelse_bs = _per_month(terminsydelse, ppy)
+    ydelse_es = ydelse_bs - _first_deductible(spec, hovedstol) * tax_rate
 
     return LoanComponentResult(
         component=spec.component,
         loan_type=spec.loan_type,
         hovedstol=hovedstol,
-        gns_kurs=spec.price,
+        obligationshovedstol=(
+            obligationshovedstol
+            if kontantlaan and obligationshovedstol != hovedstol
+            else None
+        ),
+        kurs=_HUNDRED if par_capped else spec.kurs,
         kursvaerdi=kursvaerdi,
-        udstedelsesomkostning=udstedelse,
+        udstedelsesomkostninger=udstedelse,
         kontant=kontant,
-        ydelse_before_tax=ydelse_bs,
-        ydelse_after_tax=ydelse_es,
-        aap_before_tax=aap,
+        payments_per_year=ppy,
+        terminsydelse=terminsydelse,
+        monthly_ydelse_before_tax=ydelse_bs,
+        monthly_ydelse_after_tax=ydelse_es,
+        monthly_ydelse_with_afdrag_before_tax=(
+            _per_month(payment_with_afdrag + bidrag_charge, ppy)
+            if payment_with_afdrag is not None
+            else None
+        ),
+        aap_before_tax=_aap(kontant, schedule),
         interest_only_years=spec.interest_only_years,
-        actual_maturity_years=actual_maturity_years,
+        fixed_monthly_ydelse=(
+            _per_month(fixed_payment, ppy) if fixed_payment is not None else None
+        ),
+        actual_maturity_years=(
+            schedule.maturity_years if fixed_payment is not None else None
+        ),
+        par_capped=par_capped,
     )
 
 
@@ -712,7 +629,7 @@ def _bond_price(
         return _HUNDRED
 
     periodic_yield = yield_rate / Decimal(ppy)
-    r = coupon_rate / Decimal(ppy)  # periodic coupon rate
+    r = coupon_rate / Decimal(ppy)
     pv = _ZERO
     balance = remaining_balance
     n = Decimal(remaining_periods)
@@ -725,7 +642,7 @@ def _bond_price(
     for i in range(remaining_periods):
         interest = balance * r
         principal = payment - interest
-        cashflow = interest + principal  # total payment
+        cashflow = interest + principal
         pv += cashflow / (_ONE + periodic_yield) ** Decimal(i + 1)
         balance -= principal
 
@@ -750,261 +667,131 @@ def _bond_price_with_option(
 # ─── Horizon analysis: amortize, shock, compute periodeomkostning ─────
 
 
+def _indfrielseskurs(spec: LoanSpec, shock: Decimal, horizon_years: int) -> Decimal:
+    """The kurs at which the borrower redeems the loan at the horizon.
+
+    Only for a loan that still has payments left at the horizon.
+    """
+    if spec.loan_type != LoanType.FIXED:
+        return spec.indfrielseskurs
+
+    ppy = spec.payments_per_year
+    n = _periods(spec)
+    bond_coupon = spec.coupon_rate if spec.coupon_rate is not None else spec.rate
+    if shock == _ZERO:
+        # Pull-to-par: use the issue yield (from the issue price), so discount
+        # bonds price below par.
+        shocked_yield = _issue_yield(bond_coupon, spec.kurs, n, ppy)
+    else:
+        # Reduced-duration heuristic: callable bonds have lower effective
+        # duration than straight bonds. Scale the shock by (1 - adjustment)
+        # where adjustment is derived from the prepayment premium (higher premium
+        # = more option value = more duration reduction).
+        duration_adj = min(_DEFAULT_PREPAYMENT_PREMIUM * Decimal(10), _ONE)
+        shocked_yield = spec.rate + shock * (_ONE - duration_adj)
+    return _bond_price_with_option(
+        bond_coupon,
+        shocked_yield,
+        _HUNDRED,
+        n - horizon_years * ppy,
+        ppy,
+        _DEFAULT_PREPAYMENT_PREMIUM,
+    )
+
+
 def _horizon_scenarios(
     components: list[tuple[LoanSpec, LoanComponentResult]],
     horizon_years: int,
-    tax_rate: Decimal,
+    tax: _TaxRule,
     rate_shocks: list[Decimal],
     total_provenu: Decimal,
+    start: date,
 ) -> list[ScenarioRow]:
-    """For each rate shock: amortize to horizon, apply shock, compute totals."""
+    """For each rate shock: the payments up to the horizon and the payoff there.
+
+    Each loan keeps its rate until its first rate change after start.
+    """
+    # At the original rate, so the same for all shocks.
+    ydelse_start = sum((comp.monthly_ydelse_after_tax for _, comp in components), _ZERO)
+
     rows: list[ScenarioRow] = []
-
     for shock in rate_shocks:
-        rente_total = _ZERO
-        afdrag_total = _ZERO
-        restgaeld_total = _ZERO
-        indfrielse_total = _ZERO
-        ydelse_slut_at = _ZERO
-        weighted_price = _ZERO
-        total_hoved = sum(r.hovedstol for _, r in components)
-        total_balance = _ZERO
+        loans = [
+            (
+                spec,
+                _Schedule.of(
+                    spec, comp.hovedstol, shock, _payments_at_first_rate(spec, start)
+                ),
+            )
+            for spec, comp in components
+        ]
 
-        # First pass: compute balances at horizon for all components
-        component_data: list[
-            tuple[
-                LoanSpec,
-                LoanComponentResult,
-                Decimal,
-                list[tuple[Decimal, Decimal, Decimal]],
-                Decimal,
-                int,
-                Decimal,
-                Decimal | None,
-                list[Decimal],
-                int,
-                int,
-            ]
-        ] = []
-        for spec, comp in components:
-            ppy = spec.payments_per_year
-            horizon_n = horizon_years * ppy
-            n = spec.maturity_years * ppy
-            io_months = spec.interest_only_years * ppy
-            path = _rate_path(spec, shock, n, ppy)
+        rente_total = afdrag_total = _ZERO
+        for year in range(1, horizon_years + 1):
+            payments = [p for _, schedule in loans for p in schedule.year(year)]
+            deductible = sum((p.deductible for p in payments), _ZERO)
+            rente_total += deductible * (_ONE - tax.average_rate(deductible))
+            afdrag_total += sum((p.afdrag for p in payments), _ZERO)
 
-            if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-                fixed_payment = spec.fixed_ydelse
-            else:
-                fixed_payment = None
-
-            monthly = list(
-                _amortize(
-                    comp.hovedstol,
-                    path,
-                    n,
-                    interest_only_months=io_months,
-                    payment=fixed_payment,
-                    ppy=ppy,
-                    bidragssats=spec.bidragssats,
-                    bidrag_model=spec.bidrag_model,
-                )
-            )[:horizon_n]
-            comp_interest = sum(m[0] for m in monthly)
-            comp_principal = sum(m[1] for m in monthly)
-            balance = monthly[-1][2] if monthly else comp.hovedstol
-            total_balance += balance
-            component_data.append(
+        restgaeld_total = indfrielse_total = _ZERO
+        ydelser_end: list[tuple[Decimal, Decimal]] = []
+        for spec, schedule in loans:
+            next_payment = schedule.first_payment_after(horizon_years)
+            if next_payment is None:
+                continue
+            restgaeld = schedule.restgaeld_after(horizon_years)
+            restgaeld_total += restgaeld
+            indfrielse_total += (
+                restgaeld * _indfrielseskurs(spec, shock, horizon_years) / _HUNDRED
+            )
+            ppy = schedule.payments_per_year
+            ydelser_end.append(
                 (
-                    spec,
-                    comp,
-                    balance,
-                    monthly,
-                    comp_interest,
-                    comp_principal,
-                    path,
-                    fixed_payment,
-                    n,
-                    horizon_n,
-                    io_months,
+                    _per_month(next_payment.ydelse, ppy),
+                    _per_month(next_payment.deductible, ppy),
                 )
             )
 
-        # Second pass: compute totals using balance-based weighting
-        for (
-            spec,
-            comp,
-            balance,
-            monthly,
-            comp_interest,
-            comp_principal,
-            path,
-            fixed_payment,
-            n,
-            horizon_n,
-            io_months,
-        ) in component_data:
-            ppy = spec.payments_per_year
-            # In split mode, bidrag is a separate charge on original hovedstol.
-            # The reference "rente" includes bidrag as part of the interest charge,
-            # and ydelse includes it as part of the total payment.
-            bidrag_charge = (
-                spec.bidragssats * comp.hovedstol / Decimal(ppy)
-                if spec.bidrag_model == "split"
-                else _ZERO
-            )
-            bidrag_total = bidrag_charge * Decimal(horizon_n)
-            rente_total += (comp_interest + bidrag_total) * (_ONE - tax_rate)
-            afdrag_total += comp_principal
-            restgaeld_total += balance
-
-            if spec.loan_type == LoanType.FIXED:
-                # Pull-to-par: at 0% shock, use issue yield (from issue price)
-                # so discount bonds price below par. At nonzero shocks, use
-                # coupon rate as base (market yield = coupon + shock).
-                base_yield = (
-                    _issue_yield(spec.rate, spec.price, n, ppy)
-                    if shock == _ZERO
-                    else spec.rate
-                )
-                shocked_yield = base_yield + shock
-                remaining_periods = n - horizon_n
-                if spec.bond_price_model == "finite":
-                    shocked_price = _bond_price(
-                        spec.rate, shocked_yield, balance, remaining_periods, ppy
-                    )
-                elif spec.bond_price_model == "finite_option":
-                    shocked_price = _bond_price_with_option(
-                        spec.rate,
-                        shocked_yield,
-                        balance,
-                        remaining_periods,
-                        ppy,
-                        spec.prepayment_premium,
-                    )
-                else:  # "simple" — existing perpetuity formula
-                    shocked_price = (
-                        _HUNDRED * spec.rate / shocked_yield
-                        if shocked_yield != _ZERO
-                        else _HUNDRED
-                    )
-                    # Clamp to reasonable bounds
-                    shocked_price = min(
-                        _HUNDRED * Decimal("1.1"), max(Decimal(50), shocked_price)
-                    )
-                payoff = balance * shocked_price / _HUNDRED
-                # Weight gns_kurs by balance share for proper average across components.
-                # For finite models, use total_balance (remaining balances) so
-                # single-component gns_kurs equals the bond price directly.
-                # For simple model, preserve existing balance/total_hoved behavior.
-                weight_base = (
-                    total_balance if spec.bond_price_model != "simple" else total_hoved
-                )
-                weighted_price += shocked_price * (
-                    balance / weight_base if weight_base else _ZERO
-                )
-            else:
-                payoff = balance * spec.redemption_price / _HUNDRED
-                weighted_price += spec.redemption_price * (
-                    balance / total_balance if total_balance else _ZERO
-                )
-            indfrielse_total += payoff
-
-            # After-tax ydelse at horizon
-            remaining = n - horizon_n
-            # In split mode, bidrag charge is added to the before-tax ydelse
-            bidrag_charge = (
-                spec.bidragssats * comp.hovedstol / Decimal(ppy)
-                if spec.bidrag_model == "split"
-                else _ZERO
-            )
-            if remaining > 0:
-                r_end = _periodic_rate(
-                    path[horizon_n - 1] if horizon_n <= len(path) else path[-1], ppy
-                )
-                if fixed_payment is not None:
-                    # T-lån: ydelse doesn't change with rate shock
-                    ydelse_shocked = fixed_payment + bidrag_charge
-                    first_interest_shocked = balance * r_end
-                    ydelse_slut_at += ydelse_shocked - first_interest_shocked * tax_rate
-                elif io_months > 0 and horizon_n < io_months:
-                    # Still in interest-only period at horizon
-                    ydelse_shocked = balance * r_end + bidrag_charge
-                    first_interest_shocked = balance * r_end
-                    ydelse_slut_at += ydelse_shocked - first_interest_shocked * tax_rate
-                elif io_months > 0 and horizon_n >= io_months:
-                    # Past interest-only: annuity on remaining balance over remaining amortization periods
-                    remaining_amort = n - max(horizon_n, io_months)
-                    if remaining_amort > 0:
-                        ydelse_shocked = (
-                            _annuity_payment(balance, r_end, remaining_amort)
-                            + bidrag_charge
-                        )
-                        first_interest_shocked = balance * r_end
-                        ydelse_slut_at += (
-                            ydelse_shocked - first_interest_shocked * tax_rate
-                        )
-                else:
-                    ydelse_shocked = (
-                        _annuity_payment(balance, r_end, remaining) + bidrag_charge
-                    )
-                    first_interest_shocked = balance * r_end
-                    ydelse_slut_at += ydelse_shocked - first_interest_shocked * tax_rate
         ydelse_total = rente_total + afdrag_total
-        periodeomk = ydelse_total + indfrielse_total - total_provenu
-
-        # After-tax ydelse at start (original rate, same for all shocks)
-        ydelse_start_at = _monthly_payment_after_tax(
-            components, tax_rate, shocked=False
-        )
-
         rows.append(
             ScenarioRow(
                 rate_shock=shock,
-                ydelse_start=ydelse_start_at,
-                ydelse_slut=ydelse_slut_at,
-                rente_total=rente_total,
+                monthly_ydelse_start_after_tax=ydelse_start,
+                monthly_ydelse_end_after_tax=sum(
+                    _payments_after_tax(ydelser_end, tax), _ZERO
+                ),
+                rente_and_bidrag_total_after_tax=rente_total,
                 afdrag_total=afdrag_total,
-                ydelse_total=ydelse_total,
+                ydelse_total_after_tax=ydelse_total,
                 restgaeld=restgaeld_total,
-                gns_kurs=weighted_price if weighted_price > _ZERO else Decimal(100),
+                indfrielseskurs=(
+                    indfrielse_total / restgaeld_total * _HUNDRED
+                    if restgaeld_total
+                    else _HUNDRED
+                ),
                 indfrielse=indfrielse_total,
-                periodeomkostning=periodeomk,
+                periodeomkostning=ydelse_total + indfrielse_total - total_provenu,
             )
         )
 
     return rows
 
 
-def _monthly_payment_after_tax(
-    components: list[tuple[LoanSpec, LoanComponentResult]],
-    tax_rate: Decimal,
-    shocked: bool,
-) -> Decimal:
-    """Sum of monthly payments after tax deduction on interest."""
-    total = _ZERO
-    for spec, comp in components:
-        ppy = spec.payments_per_year
-        # In split mode, use nominal rate for annuity and add bidrag charge
-        if spec.bidrag_model == "split":
-            annuity_rate = spec.rate
-            bidrag_charge = spec.bidragssats * comp.hovedstol / Decimal(ppy)
-        else:
-            annuity_rate = _effective_rate(spec)
-            bidrag_charge = _ZERO
-        r = _periodic_rate(annuity_rate, ppy)
-        n = spec.maturity_years * ppy
-        io_months = spec.interest_only_years * ppy
-        if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-            ydelse = spec.fixed_ydelse + bidrag_charge
-        elif io_months > 0:
-            # Report the post-interest-only annuity (long-term payment)
-            ydelse = _annuity_payment(comp.hovedstol, r, n - io_months) + bidrag_charge
-        else:
-            ydelse = _annuity_payment(comp.hovedstol, r, n) + bidrag_charge
-        interest = comp.hovedstol * r
-        total += ydelse - interest * tax_rate
-    return total
+def _apply_tax_rule(
+    components: list[tuple[LoanSpec, LoanComponentResult]], tax: _TaxRule
+) -> list[tuple[LoanSpec, LoanComponentResult]]:
+    """Set each loan's monthly_ydelse_after_tax from the tax value of all loans together."""
+    after_tax = _payments_after_tax(
+        [
+            (comp.monthly_ydelse_before_tax, _first_deductible(spec, comp.hovedstol))
+            for spec, comp in components
+        ],
+        tax,
+    )
+    return [
+        (spec, comp.model_copy(update={"monthly_ydelse_after_tax": ydelse}))
+        for (spec, comp), ydelse in zip(components, after_tax)
+    ]
 
 
 # ─── LTV-based realkredit/banklån split ─────────────────────────────
@@ -1023,17 +810,12 @@ def _ltv_shares(
     the cap).  Returns ``None`` when no LTV info is given, signalling
     the caller to use the manual ``provenu_share`` values on each spec.
     """
-    if input.ejendomsvaerdi is None or input.ejendomstype is None:
-        return None
-    if input.desired_provenu <= _ZERO:
+    max_realkredit_provenu = input.max_realkredit_provenu
+    if max_realkredit_provenu is None or input.desired_provenu <= _ZERO:
         return None
 
-    ltv = LTV_BRACKETS[input.ejendomstype]
-    max_realkredit_provenu = input.ejendomsvaerdi * ltv
     realkredit_cap = min(max_realkredit_provenu / input.desired_provenu, _ONE)
 
-    # Original shares within realkredit and bank, used to distribute
-    # the capped realkredit budget among multiple realkredit components.
     orig_realkredit = sum(
         s.provenu_share for s in components if s.component == LoanComponent.REALKREDIT
     )
@@ -1045,17 +827,52 @@ def _ltv_shares(
     for spec in components:
         if spec.component == LoanComponent.REALKREDIT:
             if orig_realkredit > _ZERO:
-                # Scale this component's realkredit share into the cap.
                 shares.append(realkredit_cap * spec.provenu_share / orig_realkredit)
             else:
                 shares.append(_ZERO)
         else:
-            # Bank gets the remainder of provenu after the realkredit cap.
             if orig_bank > _ZERO:
                 shares.append((_ONE - realkredit_cap) * spec.provenu_share / orig_bank)
             else:
                 shares.append(_ZERO)
     return shares
+
+
+# ─── Yearly table (afdragstabel) ────────────────────────────────────
+
+
+def _amortization_years(
+    components: list[tuple[LoanSpec, LoanComponentResult]], tax: _TaxRule
+) -> list[AmortizationYear]:
+    """The sum of all loans per year, at today's rate, for the full term.
+
+    The tax rule applies to each year's rente + bidrag.
+    """
+    schedules = [_Schedule.of(spec, comp.hovedstol) for spec, comp in components]
+    n_years = int(_qceil(max(spec.maturity_years for spec, _ in components)))
+    years: list[AmortizationYear] = []
+    for year in range(1, n_years + 1):
+        payments = [p for schedule in schedules for p in schedule.year(year)]
+        rente = sum((p.rente for p in payments), _ZERO)
+        bidrag = sum((p.bidrag for p in payments), _ZERO)
+        afdrag = sum((p.afdrag for p in payments), _ZERO)
+        restgaeld = sum((s.restgaeld_after(year) for s in schedules), _ZERO)
+
+        after_tax = _ONE - tax.average_rate(rente + bidrag)
+        years.append(
+            AmortizationYear(
+                year=year,
+                ydelse_before_tax=rente + bidrag + afdrag,
+                ydelse_after_tax=(rente + bidrag) * after_tax + afdrag,
+                rente_before_tax=rente,
+                rente_after_tax=rente * after_tax,
+                bidrag_before_tax=bidrag,
+                bidrag_after_tax=bidrag * after_tax,
+                afdrag=afdrag,
+                restgaeld=restgaeld,
+            )
+        )
+    return years
 
 
 # ─── The interface: calculate() ─────────────────────────────────────
@@ -1069,35 +886,54 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
     horizon, periodeomkostning) is hidden inside.
     """
     horizon_years = input.horizon_years
-    horizon_date = date(
-        input.start_date.year + input.horizon_years,
-        input.start_date.month,
-        input.start_date.day,
-    ) - timedelta(days=1)
+    horizon_date = _add_years(input.start_date, horizon_years) - timedelta(days=1)
 
+    tax = _TaxRule.from_input(input)
     alt_summaries: list[AlternativeSummary] = []
-    horizon_analyses: list[HorizonAnalysis] = []
     for alt in input.alternatives:
-        comp_results: list[tuple[LoanSpec, LoanComponentResult]] = []
+        comp_results: list[tuple[int, LoanSpec, LoanComponentResult]] = []
         ltv_shares = _ltv_shares(input, alt.components)
+        # Two-pass: compute realkredit first, then bank as residual if par cap fired
+        realkredit_kontant = _ZERO
+        any_par_capped = False
         for i, spec in enumerate(alt.components):
+            if spec.component != LoanComponent.REALKREDIT:
+                continue
             share = ltv_shares[i] if ltv_shares is not None else spec.provenu_share
             comp_provenu = input.desired_provenu * share
+            comp = _compute_component(spec, comp_provenu, input.tax_rate)
+            comp_results.append((i, spec, comp))
+            realkredit_kontant += comp.kontant
+            if comp.par_capped:
+                any_par_capped = True
+        bank_specs = [s for s in alt.components if s.component == LoanComponent.BANK]
+        total_bank_share = sum(s.provenu_share for s in bank_specs)
+        for i, spec in enumerate(alt.components):
+            if spec.component != LoanComponent.BANK:
+                continue
+            if any_par_capped and total_bank_share > _ZERO:
+                bank_provenu = (input.desired_provenu - realkredit_kontant) * (
+                    spec.provenu_share / total_bank_share
+                )
+            else:
+                share = ltv_shares[i] if ltv_shares is not None else spec.provenu_share
+                bank_provenu = input.desired_provenu * share
             comp_results.append(
-                (spec, _compute_component(spec, comp_provenu, input.tax_rate))
+                (i, spec, _compute_component(spec, bank_provenu, input.tax_rate))
             )
-
-        # Aggregate
-        total_hovedstol = sum(r.hovedstol for _, r in comp_results)
-        total_kursvaerdi = sum(r.kursvaerdi for _, r in comp_results)
-        total_udst = sum(r.udstedelsesomkostning for _, r in comp_results)
-        total_kontant = sum(r.kontant for _, r in comp_results)
-        ydelse_bs = sum(r.ydelse_before_tax for _, r in comp_results)
-        ydelse_es = _monthly_payment_after_tax(
-            comp_results, input.tax_rate, shocked=False
+        # Restore original component order
+        comp_results.sort(key=lambda pair: pair[0])
+        comp_results: list[tuple[LoanSpec, LoanComponentResult]] = _apply_tax_rule(
+            [(spec, comp) for _, spec, comp in comp_results], tax
         )
 
-        # Weighted-average ÅOP (by hovedstol)
+        total_hovedstol = sum(r.hovedstol for _, r in comp_results)
+        total_kursvaerdi = sum(r.kursvaerdi for _, r in comp_results)
+        total_udst = sum(r.udstedelsesomkostninger for _, r in comp_results)
+        total_kontant = sum(r.kontant for _, r in comp_results)
+        ydelse_bs = sum(r.monthly_ydelse_before_tax for _, r in comp_results)
+        ydelse_es = sum(r.monthly_ydelse_after_tax for _, r in comp_results)
+
         if total_hovedstol > _ZERO:
             aap = (
                 sum(r.aap_before_tax * r.hovedstol for _, r in comp_results)
@@ -1106,10 +942,9 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         else:
             aap = _ZERO
 
-        # Weighted-average kurs
         if total_hovedstol > _ZERO:
             gns_kurs = (
-                sum(r.gns_kurs * r.hovedstol for _, r in comp_results) / total_hovedstol
+                sum(r.kurs * r.hovedstol for _, r in comp_results) / total_hovedstol
             )
         else:
             gns_kurs = Decimal(100)
@@ -1120,27 +955,30 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                 total_hovedstol=total_hovedstol,
                 gns_kurs=gns_kurs,
                 total_kursvaerdi=total_kursvaerdi,
-                total_udstedelsesomkostning=total_udst,
+                total_udstedelsesomkostninger=total_udst,
                 total_kontant=total_kontant,
-                ydelse_before_tax=ydelse_bs,
-                ydelse_after_tax=ydelse_es,
+                monthly_ydelse_before_tax=ydelse_bs,
+                monthly_ydelse_after_tax=ydelse_es,
                 aap_before_tax=aap,
-                components=[r for _, r in comp_results],
-            )
-        )
-
-        # Horizon
-        scenarios = _horizon_scenarios(
-            comp_results,
-            horizon_years,
-            input.tax_rate,
-            input.rate_shocks,
-            input.desired_provenu,
-        )
-        horizon_analyses.append(
-            HorizonAnalysis(
-                alternative_label=alt.label,
-                scenarios=scenarios,
+                components=[
+                    r.model_copy(
+                        update={
+                            "rate_fixed_until": _rate_fixed_until(
+                                spec, input.start_date
+                            )
+                        }
+                    )
+                    for spec, r in comp_results
+                ],
+                scenarios=_horizon_scenarios(
+                    comp_results,
+                    horizon_years,
+                    tax,
+                    input.rate_shocks,
+                    input.desired_provenu,
+                    input.start_date,
+                ),
+                years=_amortization_years(comp_results, tax),
             )
         )
 
@@ -1150,123 +988,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         start_date=input.start_date,
         horizon_date=horizon_date,
         tax_rate=input.tax_rate,
+        tax_deduction=input.tax_deduction,
         alternatives=alt_summaries,
-        horizon_analyses=horizon_analyses,
-    )
-
-
-# ─── Amortization schedule (afdragstabel) ────────────────────────────
-
-
-def amortization_schedule(
-    input: CalculatorInput,
-    alternative_index: int,
-) -> AmortizationSchedule:  # type: ignore[name-defined]
-    """Year-by-year amortization schedule for one alternative.
-
-    Amortizes each component at its effective rate, aggregates by year.
-    Returns yearly totals: ydelse, rente (before+after tax), afdrag, restgæld.
-    """
-    from .models import AmortizationSchedule, AmortizationYear
-
-    alt = input.alternatives[alternative_index]
-    ltv_shares = _ltv_shares(input, alt.components)
-
-    # Build per-component monthly amortization lists
-    # Each entry: (monthly amortization, ppy, bidrag_charge_per_period)
-    comp_monthly: list[tuple[list[tuple[Decimal, Decimal, Decimal]], int, Decimal]] = []
-    for i, spec in enumerate(alt.components):
-        ppy = spec.payments_per_year
-        share = ltv_shares[i] if ltv_shares is not None else spec.provenu_share
-        comp_provenu = input.desired_provenu * share
-        comp = _compute_component(spec, comp_provenu, input.tax_rate)
-        n = spec.maturity_years * ppy
-        io_months = spec.interest_only_years * ppy
-
-        # Build rate path for the full term (no shock)
-        path = _rate_path(spec, _ZERO, n, ppy)
-
-        if spec.loan_type == LoanType.T and spec.fixed_ydelse is not None:
-            # T-lån: amortize with fixed payment; actual term may differ
-            if spec.bidrag_model == "split":
-                r = _periodic_rate(spec.rate, ppy)
-            else:
-                r = _periodic_rate(_effective_rate(spec), ppy)
-            actual_n = _solve_for_n(comp.hovedstol, r, spec.fixed_ydelse)
-            if actual_n < 0:
-                actual_n = n
-            monthly = list(
-                _amortize(
-                    comp.hovedstol,
-                    path,
-                    actual_n,
-                    payment=spec.fixed_ydelse,
-                    ppy=ppy,
-                    bidragssats=spec.bidragssats,
-                    bidrag_model=spec.bidrag_model,
-                )
-            )
-        else:
-            monthly = list(
-                _amortize(
-                    comp.hovedstol,
-                    path,
-                    n,
-                    interest_only_months=io_months,
-                    ppy=ppy,
-                    bidragssats=spec.bidragssats,
-                    bidrag_model=spec.bidrag_model,
-                )
-            )
-        bidrag_charge = (
-            spec.bidragssats * comp.hovedstol / Decimal(ppy)
-            if spec.bidrag_model == "split"
-            else _ZERO
-        )
-        comp_monthly.append((monthly, ppy, bidrag_charge))
-
-    # n_years: max of nominal maturity and actual T-lån term (ceil to years)
-    n_years = max(
-        max(spec.maturity_years for spec in alt.components),
-        max((len(m) + p - 1) // p for m, p, _ in comp_monthly),
-    )
-
-    years: list[AmortizationYear] = []
-    for year in range(1, n_years + 1):
-        ydelse_y = _ZERO
-        rente_y = _ZERO
-        afdrag_y = _ZERO
-        restgaeld_y = _ZERO
-
-        for months, ppy, bidrag_charge in comp_monthly:
-            start_idx = (year - 1) * ppy
-            end_idx = start_idx + ppy
-            num_periods = 0
-            for m in range(start_idx, min(end_idx, len(months))):
-                interest, principal, balance = months[m]
-                ydelse_y += interest + principal
-                rente_y += interest
-                afdrag_y += principal
-                num_periods += 1
-            # Add bidrag charge for each period in this year (split mode)
-            ydelse_y += bidrag_charge * Decimal(num_periods)
-            # Sum remaining balances across all components (not just last)
-            comp_end = min(end_idx, len(months)) - 1
-            if comp_end >= 0:
-                restgaeld_y += months[comp_end][2]
-
-        years.append(
-            AmortizationYear(
-                year=year,
-                ydelse=ydelse_y,
-                rente=rente_y,
-                afdrag=afdrag_y,
-                restgaeld=restgaeld_y,
-                rente_after_tax=rente_y * (_ONE - input.tax_rate),
-            )
-        )
-
-    return AmortizationSchedule(
-        alternative_label=alt.label,
-        years=years,
     )
