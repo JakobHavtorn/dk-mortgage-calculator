@@ -109,7 +109,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 
 ### Package management
 
-This project uses `uv` with the `uv_build` backend (not hatchling/pip). The `pyproject.toml` has `[tool.uv.build-backend]` with `module-name = "boligregner"` and `module-root = "src"`. Run `make install` to set up the dev environment and pre-commit hooks.
+This project uses `uv` (not pip) with the `hatchling` backend. `hatch-vcs` takes the version from the git tags when the package is installed. To refresh it: `uv sync --extra dev --reinstall-package dk-mortgage-calculator`. Run `make install` to set up the dev environment and pre-commit hooks.
 
 ### Running the server
 
@@ -184,21 +184,31 @@ making material changes.
 Use [Conventional Commits](https://www.conventionalcommits.org/) for all commit messages and PR titles:
 
 ```
-<type>: <description>
+<type>(<optional scope>)<! for a breaking change>: <description>
 ```
 
-Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `ci`, `build`, `perf`, `style`.
+Types: `feat` and `fix`. Use `fix` for docs, tests and refactoring too.
 
 Examples:
 - `feat: add DESTR daily-compounding rate path`
 - `fix: clamp negative F5 rate to zero in preset builder`
-- `docs: market data sources and implementation plan`
-- `refactor: move bidragssats lookup to BidragssatsKey`
+- `fix!: calculate bidrag on the restgæld`
 
 Rules:
 - Lowercase type, imperative mood, no trailing period
-- PR title matches the commit convention (same format)
-- Squash-merge commits get the PR title as their message
+- `pr-title.yml` checks the PR title. The squash merge uses it as the commit message, and the release reads it
+
+### Releases
+
+Each merge to `main` makes a release: `release.yml` runs the tests, then semantic-release (`.releaserc.json`) creates a git tag and a GitHub release with notes. Do not create a tag or write a version by hand: the tag is the version. The server reads it from the installed package, see [Package management](#package-management).
+
+| PR title | Version |
+|---|---|
+| `fix: ...` | 0.1.0 → 0.1.1 |
+| `feat: ...` | 0.1.0 → 0.2.0 |
+| `fix!: ...`, `feat!: ...` | 0.1.0 → 0.2.0 |
+
+The project stays on 0.x, so a breaking change raises the minor version. To go to 1.0.0, remove the `breaking` rule from `.releaserc.json` in a PR with a `!` in its title.
 
 ### Diagrams
 
