@@ -251,8 +251,8 @@ def _annual_rate(spec: LoanSpec, shock: Decimal) -> Decimal:
 
 # ─── When the rate changes ───────────────────────────────────────────
 
-_YEARS_AT_ONE_RATE = {LoanType.F1: 1, LoanType.F3: 3, LoanType.F5: 5, LoanType.T: 1}
-_MONTHS_BETWEEN_FIXINGS = {LoanType.CITA: 6, LoanType.CIBOR: 3}
+YEARS_AT_ONE_RATE = {LoanType.F1: 1, LoanType.F3: 3, LoanType.F5: 5, LoanType.T: 1}
+MONTHS_BETWEEN_FIXINGS = {LoanType.CITA: 6, LoanType.CIBOR: 3}
 
 
 def _add_years(start: date, years: int) -> date:
@@ -267,10 +267,10 @@ def _rate_fixed_until(spec: LoanSpec, start: date) -> date | None:
     """The date of the first rate change. None when no date applies."""
     if spec.rate_fixed_until is not None:
         return spec.rate_fixed_until
-    if spec.loan_type in _YEARS_AT_ONE_RATE:
-        return _add_years(start, _YEARS_AT_ONE_RATE[spec.loan_type])
-    if spec.loan_type in _MONTHS_BETWEEN_FIXINGS:
-        months = _MONTHS_BETWEEN_FIXINGS[spec.loan_type]
+    if spec.loan_type in YEARS_AT_ONE_RATE:
+        return _add_years(start, YEARS_AT_ONE_RATE[spec.loan_type])
+    if spec.loan_type in MONTHS_BETWEEN_FIXINGS:
+        months = MONTHS_BETWEEN_FIXINGS[spec.loan_type]
         month = ((start.month - 1) // months + 1) * months + 1
         return date(start.year + month // 12, month % 12, 1)
     return None

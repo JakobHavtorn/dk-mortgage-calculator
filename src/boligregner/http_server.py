@@ -14,6 +14,7 @@ from fastapi.templating import Jinja2Templates
 
 from .engine import PRESETS, calculate
 from .models import CalculatorInput, CalculatorResult
+from .page_facts import page_facts
 
 app = FastAPI(
     title="dk-mortgage-calculator",
@@ -23,6 +24,7 @@ app = FastAPI(
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+templates.env.globals["page_facts"] = page_facts()
 
 
 @app.post("/api/calculate", response_model=CalculatorResult)

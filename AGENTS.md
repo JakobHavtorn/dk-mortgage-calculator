@@ -14,9 +14,13 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
 - `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
-- `templates/results.html` — Single-page frontend (inline CSS/JS, no build step)
+- `page_facts.py` — Domain facts for the page scripts, taken from `models.py` and `engine.py`: loan types with their form fields, belåningsgrænser, tax limits, default rate shocks
+- `templates/base.html` — Layout of both pages. It puts `FACTS`, `shared.css` and `shared.js` inline in the page (no build step)
+- `templates/shared.js`, `templates/shared.css`, `templates/theme_toggle.html` — Code and styles that both pages use: formatting, theme, calculation in the URL, API calls, tax note, horizon table
+- `templates/results.html` — Overview: the form, the comparison and the charts
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
+- `tests/test_pages.py` — Tests of the rendered pages and `page_facts.py`; `tests/shared.test.mjs` tests `shared.js`
 - `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
 
@@ -68,13 +72,16 @@ New fields on Pydantic models must default to preserve existing behavior. Existi
 A default may change when the old result was wrong. The PR must then show the effect: the results before and after for each preset, and every existing test it edits.
 
 ### No external frontend dependencies
-Templates are self-contained HTML with inline CSS/JS. No CDN fonts, no npm, no JS libraries. The only external resource is the system font stack.
+The server sends each page as self-contained HTML with inline CSS/JS; the templates share code with Jinja includes. No CDN fonts, no npm, no JS libraries. The only external resource is the system font stack.
+
+### Shared page code
+Put code that both pages use in `shared.js` or `shared.css`, once. Keep Jinja out of `shared.js`, so that Node.js can test it. Do not write a domain fact (a limit, the fields of a loan type) in JavaScript: add it to `page_facts.py` and read it from `FACTS`.
 
 ### Danish UI
 All user-facing text is in Danish. Number formatting uses `da-DK` locale. API endpoint names are in English; page routes match boligregner.dk's Danish URL structure (`/resultater/beregning`, `/resultater/alternativ/{n}`).
 
 ### Calculation in the URL
-`results.html` and `alternative.html` pass the `CalculatorInput` between them in the URL fragment (`#beregning=<JSON>`). Treat it as untrusted input. Keep it in the fragment, not in the path or query: the browser does not send the fragment to the server, so the loan figures stay out of server logs.
+`results.html` and `alternative.html` pass the `CalculatorInput` between them in the URL fragment (`#beregning=<JSON>`). Treat it as untrusted input. Keep it in the fragment, not in the path or query: the browser does not send the fragment to the server, so the loan figures stay out of server logs. The form has one realkreditlån and at most one banklån per alternative. `checkFormCanShow()` rejects a link that the API accepts but the form would change.
 
 ### XSS prevention
 All dynamic content inserted into HTML must go through `escapeHtml()`. This includes labels, dates, and numeric values in attribute contexts.
@@ -119,6 +126,12 @@ uv run pytest tests/ -q
 Or: `make test`.
 
 Tests verify annuity math, IRR, hovedstol derivation, ÅOP ordering, horizon scenarios, rate shock effects, fixed-obligation price sensitivity, afdragsfrihed, T-lån, CITA/CIBOR/DESTR rate paths, and preset smoke tests.
+
+The tests of the shared page script need Node.js, and nothing else. pytest does not run them:
+
+```bash
+make test-js
+```
 
 ### Correctness report
 

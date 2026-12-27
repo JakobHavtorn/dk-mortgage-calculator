@@ -15,6 +15,10 @@ install:  ## Install the package for development along with pre-commit hooks.
 test:  ## Run the tests with pytest.
 	uv run pytest tests/ -q
 
+.PHONY: test-js
+test-js:  ## Run the tests of the shared page script with Node.js.
+	node --test "tests/*.test.mjs"
+
 .PHONY: pre-commit
 pre-commit:  ## Run the pre-commit hooks on all files.
 	pre-commit run --all-files --verbose

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dk-mortgage-calculator — {% block title %}{% endblock %}</title>
+<style>
+{% include "shared.css" %}
+{% block styles %}{% endblock %}
+</style>
+</head>
+<body>
+<div class="container">
+{% block header %}{% endblock %}
+
+<div id="error" class="error" style="display:none"></div>
+
+{% block content %}{% endblock %}
+
+<div id="results">
+<div class="loading"><div class="spinner"></div>{% block loading_text %}{% endblock %}</div>
+</div>
+
+<div class="disclaimer">
+<strong>Ansvarsfraskrivelse:</strong> Beregningerne er vejledende. Denne open-source beregner påtager sig intet ansvar for rigtigheden.
+Udregningerne er baseret på en uafhængig reimplementering af danske realkreditberegninger og er ikke tilknyttet nogen kommerciel udbyder.
+</div>
+</div>
+
+<script>
+const FACTS = {{ page_facts | tojson }};
+{% include "shared.js" %}
+startPage();
+{% block script %}{% endblock %}
+</script>
+</body>
+</html>

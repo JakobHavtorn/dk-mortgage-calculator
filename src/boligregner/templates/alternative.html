@@ -1,95 +1,8 @@
-<!DOCTYPE html>
-<html lang="da">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>dk-mortgage-calculator — alternativ</title>
-<style>
-:root {
-  --navy: #00457B;
-  --navy-dark: #00335c;
-  --navy-tint: #f0f7ff;
-  --cyan: #1BB6EA;
-  --lime: #C1D72F;
-  --bg: #f8f9fa;
-  --surface: #ffffff;
-  --surface-hover: #f8fafc;
-  --border: #e2e8f0;
-  --text: #1a202c;
-  --muted: #64748b;
-  --shadow: 0 1px 3px rgba(0,0,0,0.08);
-  --shadow-lg: 0 4px 12px rgba(0,0,0,0.10);
-  --radius: 8px;
-  --th-bg: #f8fafc;
-  --error-bg: #fef2f2;
-  --error-border: #fecaca;
-  --error-accent: #dc2626;
-  --error-text: #b91c1c;
-  --input-bg: #ffffff;
-}
+{% extends "base.html" %}
+{% block title %}alternativ{% endblock %}
+{% block loading_text %}Henter beregning…{% endblock %}
 
-[data-theme="dark"] {
-  --navy: #4A9FE5;
-  --navy-dark: #2D7FBE;
-  --navy-tint: #1a2f48;
-  --cyan: #1BB6EA;
-  --lime: #C1D72F;
-  --bg: #0f172a;
-  --surface: #1e293b;
-  --surface-hover: #24344d;
-  --border: #334155;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --shadow: 0 2px 8px rgba(0,0,0,0.3);
-  --shadow-lg: 0 4px 16px rgba(0,0,0,0.4);
-  --th-bg: #1a2436;
-  --error-bg: #2a1517;
-  --error-border: #5c2020;
-  --error-accent: #f87171;
-  --error-text: #f87171;
-  --input-bg: #0f172a;
-}
-
-html { scroll-behavior: smooth; }
-
-* { box-sizing: border-box; margin: 0; padding: 0; }
-
-body {
-  font-family: "Inter", system-ui, -apple-system, sans-serif;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 14px;
-  line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  transition: background 0.2s ease, color 0.2s ease;
-}
-
-.theme-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  cursor: pointer;
-  transition: all 0.2s ease;
-  box-shadow: var(--shadow);
-  font-family: inherit;
-}
-.theme-toggle:hover { border-color: var(--navy); }
-.theme-toggle:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(0,69,123,0.25); }
-.theme-toggle svg { width: 16px; height: 16px; fill: currentColor; }
-.theme-toggle .icon-sun { display: none; }
-.theme-toggle .icon-moon { display: inline; }
-[data-theme="dark"] .theme-toggle .icon-sun { display: inline; }
-[data-theme="dark"] .theme-toggle .icon-moon { display: none; }
-
-.container { max-width: 1200px; margin: 0 auto; padding: 40px 24px; }
-
+{% block styles %}
 .back-link {
   display: inline-flex;
   align-items: center;
@@ -103,89 +16,8 @@ body {
 }
 .back-link:hover { color: var(--cyan); }
 
-h1 {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--navy);
-  margin-bottom: 4px;
-  letter-spacing: -0.02em;
-}
-.subtitle { color: var(--muted); margin-bottom: 32px; font-size: 14px; }
-
-/* Section headings with accent bar */
-h2 {
-  font-size: 20px;
-  font-weight: 600;
-  color: var(--navy);
-  margin: 40px 0 16px;
-  padding-left: 12px;
-  position: relative;
-}
-h2::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 2px;
-  bottom: 2px;
-  width: 3px;
-  border-radius: 2px;
-  background: var(--navy);
-}
-
-/* Cards */
-.card {
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  margin-bottom: 24px;
-  overflow: hidden;
-}
-
-/* Tables */
-table { width: 100%; border-collapse: collapse; }
-th, td { padding: 10px 16px; text-align: right; border-bottom: 1px solid var(--border); }
-th {
-  font-size: 12px;
-  color: var(--muted);
-  font-weight: 600;
-  background: var(--th-bg);
-  border-bottom: 2px solid var(--border);
-  position: sticky;
-  top: 0;
-  z-index: 10;
-}
-td:first-child, th:first-child { text-align: left; }
-tbody tr { transition: background 0.15s ease; }
-tbody tr:hover { background: var(--surface-hover); }
-td.num { font-variant-numeric: tabular-nums; }
-
-/* Color dots */
-.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
-.dot-navy { background: var(--navy); }
-.dot-cyan { background: var(--cyan); }
-.dot-lime { background: var(--lime); }
-.dot-amber { background: #F59E0B; }
-.dot-purple { background: #8B5CF6; }
-
-/* Horizon table title */
-.horizon-alt-title {
-  font-size: 15px;
-  font-weight: 600;
-  margin: 0 0 12px;
-  padding-left: 4px;
-}
-
-/* Error */
-.error {
-  color: #b91c1c;
-  padding: 16px 20px;
-  background: #fef2f2;
-  border: 1px solid #fecaca;
-  border-left: 4px solid #dc2626;
-  border-radius: var(--radius);
-  margin-bottom: 16px;
-  font-size: 14px;
-}
+h1 { font-size: 24px; margin-bottom: 4px; }
+.subtitle { font-size: 14px; }
 
 /* Notice */
 .notice {
@@ -198,26 +30,6 @@ td.num { font-variant-numeric: tabular-nums; }
   font-size: 14px;
 }
 
-/* Loading spinner */
-.loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 48px;
-  color: var(--muted);
-  font-size: 14px;
-}
-.spinner {
-  width: 24px;
-  height: 24px;
-  border: 3px solid var(--border);
-  border-top-color: var(--navy);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-@keyframes spin { to { transform: rotate(360deg); } }
-
 /* Yearly table — compact */
 .sched-table table { font-size: 12px; }
 .sched-table th, .sched-table td { padding: 6px 12px; }
@@ -227,194 +39,40 @@ td.num { font-variant-numeric: tabular-nums; }
   background: var(--surface);
 }
 
-/* CSV button */
-button.primary {
-  background: var(--navy);
-  color: #fff;
-  border: none;
-  padding: 12px 32px;
-  font-size: 15px;
-  border-radius: 6px;
-  cursor: pointer;
-  font-weight: 600;
-  transition: all 0.2s ease;
-  font-family: inherit;
-}
-button.primary:hover { background: var(--navy-dark); box-shadow: var(--shadow-lg); }
-button.primary:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(0,69,123,0.3); }
-button.primary:disabled { opacity: 0.5; cursor: not-allowed; }
-
-.tax-note { font-size: 13px; color: var(--muted); margin: 8px 0 24px; }
 .csv-wrap { margin: 8px 0 24px; }
-
-.disclaimer {
-  margin-top: 48px;
-  padding-top: 24px;
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-  color: var(--muted);
-  line-height: 1.7;
-}
-.disclaimer strong { color: var(--text); font-weight: 600; }
 
 /* Print styles */
 @media print {
-  body { background: #fff; font-size: 11px; }
-  .container { max-width: 100%; padding: 0; }
   .back-link, .csv-wrap { display: none !important; }
-  .sched-wrap { box-shadow: none; border: 1px solid #ccc; }
-  .card, .sched-wrap { box-shadow: none !important; border: 1px solid #ccc !important; }
-  h2 { page-break-after: avoid; }
+  .sched-wrap { box-shadow: none !important; border: 1px solid #ccc !important; }
 }
-</style>
-</head>
-<body>
-<div class="container">
+{% endblock %}
+
+{% block header %}
 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;flex-wrap:wrap;gap:12px">
 <a href="/resultater/beregning" class="back-link" id="back-link">← Tilbage til oversigt</a>
-<button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" aria-label="Skift lys/mørkt tema">
-<svg class="icon-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
-<svg class="icon-sun" viewBox="0 0 24 24"><path d="M12 7c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zM2 13h3c.55 0 1-.45 1-1s-.45-1-1-1H2c-.55 0-1 .45-1 1s.45 1 1 1zm15 0h3c.55 0 1-.45 1-1s-.45-1-1-1h-3c-.55 0-1 .45-1 1s.45 1 1 1zM12 2c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1s-1-.45-1-1V3c0-.55.45-1 1-1zm0 15c.55 0 1 .45 1 1v3c0 .55-.45 1-1 1s-1-.45-1-1v-3c0-.55.45-1 1-1zM5.64 5.64c.39-.39.39-1.02 0-1.41L4.22 2.81c-.39-.39-1.02-.39-1.41 0s-.39 1.02 0 1.41l1.42 1.42c.39.39 1.02.39 1.41 0zm12.73 12.73c.39-.39.39-1.02 0-1.41l-1.42-1.42c-.39-.39-1.02-.39-1.41 0s-.39 1.02 0 1.41l1.42 1.42c.39.39 1.02.39 1.41 0zm-12.73 0c.39.39 1.02.39 1.41 0l1.42-1.42c.39-.39.39-1.02 0-1.41s-1.02-.39-1.41 0l-1.42 1.42c-.39.39-.39 1.02 0 1.41zM18.36 5.64c.39.39 1.02.39 1.41 0l1.42-1.42c.39-.39.39-1.02 0-1.41s-1.02-.39-1.41 0l-1.42 1.42c-.39.39-.39 1.02 0 1.41z"/></svg>
-<span id="theme-label">Mørkt tema</span>
-</button>
+{% include "theme_toggle.html" %}
 </div>
+{% endblock %}
 
-<div id="error" class="error" style="display:none"></div>
-
+{% block content %}
 <div id="example-notice" class="notice" style="display:none">Siden viser standardeksemplet, ikke din egen beregning. Vælg et alternativ i oversigten for at se dine egne tal.</div>
+{% endblock %}
 
-<div id="content">
-<div class="loading"><div class="spinner"></div>Henter beregning…</div>
-</div>
-
-<div class="disclaimer">
-<strong>Ansvarsfraskrivelse:</strong> Beregningerne er vejledende. Denne open-source beregner påtager sig intet ansvar for rigtigheden.
-Udregningerne er baseret på en uafhængig reimplementering af danske realkreditberegninger og er ikke tilknyttet nogen kommerciel udbyder.
-</div>
-</div>
-
-<script>
-function initTheme() {
-  const saved = localStorage.getItem('boligregner-theme');
-  if (saved) {
-    if (saved === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
-  } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
-    document.documentElement.setAttribute('data-theme', 'dark');
-  }
-  updateThemeLabel();
-  // Follow OS changes when no explicit preference is saved
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (e) => {
-      if (!localStorage.getItem('boligregner-theme')) {
-        if (e.matches) document.documentElement.setAttribute('data-theme', 'dark');
-        else document.documentElement.removeAttribute('data-theme');
-        updateThemeLabel();
-      }
-    });
-  }
-}
-function toggleTheme() {
-  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-  if (isDark) {
-    document.documentElement.removeAttribute('data-theme');
-    localStorage.setItem('boligregner-theme', 'light');
-  } else {
-    document.documentElement.setAttribute('data-theme', 'dark');
-    localStorage.setItem('boligregner-theme', 'dark');
-  }
-  updateThemeLabel();
-}
-function updateThemeLabel() {
-  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-  const el = document.getElementById('theme-label');
-  if (el) el.textContent = isDark ? 'Lyst tema' : 'Mørkt tema';
-}
-initTheme();
-
+{% block script %}
 const ALT_INDEX = {{ alt_index }};
-const ALT_COLORS = ['navy', 'cyan', 'lime', 'amber', 'purple'];
-
-let currentInput = null;
 let displayedYears = [];
-
-function escapeHtml(s) {
-  const div = document.createElement('div');
-  div.textContent = String(s);
-  return div.innerHTML.replace(/"/g, '&quot;');
-}
-
-// ── Calculation in the URL fragment ──
-// The browser never sends the fragment to the server.
-/** Return the CalculatorInput in the URL, or null if there is none. Throws if it is unreadable. */
-function calculationFromUrl() {
-  const json = new URLSearchParams(location.hash.slice(1)).get('beregning');
-  if (json === null) return null;
-  let input = null;
-  try { input = JSON.parse(json); } catch (e) { /* reported below */ }
-  if (!Array.isArray(input?.alternatives)) throw new Error('Beregningen i linket kan ikke læses.');
-  return input;
-}
-window.addEventListener('hashchange', () => location.reload());
-/** Return the request body for the API: the CalculatorInput without the fields that only the form uses. */
-function requestBody(input) {
-  const {_property_value, _savings, ...calculatorInput} = input;
-  return JSON.stringify(calculatorInput);
-}
-
-function showError(msg) {
-  const el = document.getElementById('error');
-  el.textContent = 'Fejl: ' + msg;
-  el.style.display = 'block';
-  document.getElementById('content').innerHTML = '';
-}
-
-// ── Number formatting ──
-function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
-/** Return a rate change with its sign, for example +0,5%. */
-function fmtShock(v) {
-  const n = Number(v) * 100;
-  return (n >= 0 ? '+' : '') + n.toLocaleString('da-DK', {maximumFractionDigits: 2}) + '%';
-}
-function fmtPct(v) { return (Number(v)*100).toFixed(2).replace('.', ',') + '%'; }
-
-// ── Tax rule used for the after-tax results ──
-const TAX_NOTES = {
-  one_person: 'Efter skat: én person, med lavere skatteprocent af rente og bidrag over 50.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
-  couple: 'Efter skat: ægtepar, med lavere skatteprocent af rente og bidrag over 100.000 kr. om året. boligregner.dk ser ud til at bruge en flad sats, så større lån afviger.',
-  flat: 'Efter skat: flad skatteprocent af al rente og bidrag, som boligregner.dk ser ud til at bruge. Skattereglerne giver mindre for større lån.',
-};
-function taxNote(result) { return '<p class="tax-note">' + escapeHtml(TAX_NOTES[result.tax_deduction]) + '</p>'; }
-
-async function loadDefaultExample() {
-  const resp = await fetch('/api/presets/default');
-  if (!resp.ok) throw new Error('Kunne ikke hente preset: ' + resp.status);
-  document.getElementById('example-notice').style.display = 'block';
-  return resp.json();
-}
-
-/** Return the message for a failed API response. Validation errors have a list as detail. */
-async function apiErrorMessage(resp) {
-  const err = await resp.json().catch(() => ({}));
-  if (Array.isArray(err.detail)) return 'Beregningen i linket er ugyldig.';
-  return err.detail || ('HTTP ' + resp.status);
-}
 
 async function loadData() {
   try {
     const linkedInput = calculationFromUrl();
-    currentInput = linkedInput || await loadDefaultExample();
-
-    const calcResp = await fetch('/api/calculate', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: requestBody(currentInput),
-    });
-    if (!calcResp.ok) throw new Error(await apiErrorMessage(calcResp));
-    const calcResult = await calcResp.json();
+    const input = linkedInput || await fetchDefaultExample();
+    if (!linkedInput) document.getElementById('example-notice').style.display = 'block';
+    const result = await fetchResult(input);
     if (linkedInput) document.getElementById('back-link').hash = location.hash;
-    if (!calcResult.alternatives[ALT_INDEX]) throw new Error('Alternativ ' + ALT_INDEX + ' findes ikke i beregningen.');
+    if (!result.alternatives[ALT_INDEX]) throw new Error('Alternativ ' + ALT_INDEX + ' findes ikke i beregningen.');
 
-    renderPage(calcResult);
+    renderPage(result, input.horizon_years);
   } catch (e) {
     showError(e.message);
   }
@@ -442,19 +100,18 @@ function loanPaymentRows(loan) {
   return html;
 }
 
-function renderPage(result) {
+function renderPage(result, horizonYears) {
   const alt = result.alternatives[ALT_INDEX];
-  const color = ALT_COLORS[ALT_INDEX % ALT_COLORS.length];
 
   let html = '';
 
   // ── Section 1: Oversigt ──
-  html += '<h1><span class="dot dot-' + color + '"></span>' + escapeHtml(alt.label) + '</h1>';
+  html += '<h1>' + colorDot(ALT_INDEX) + escapeHtml(alt.label) + '</h1>';
   html += '<p class="subtitle">Lånedetaljer for dette alternativ</p>';
   html += '<h2>Oversigt</h2>';
   html += '<div class="card"><table><tbody>';
   html += row('Hovedstol', fmtDKK(alt.total_hovedstol) + ' kr.');
-  html += row('Gns. kurs', Number(alt.gns_kurs).toFixed(2).replace('.', ','));
+  html += row('Gns. kurs', fmtKurs(alt.gns_kurs));
   html += row('Kursværdi', fmtDKK(alt.total_kursvaerdi) + ' kr.');
   html += row('Udst.omk.', fmtDKK(alt.total_udstedelsesomkostninger) + ' kr.');
   html += row('Kontant', fmtDKK(alt.total_kontant) + ' kr.');
@@ -466,29 +123,8 @@ function renderPage(result) {
   html += taxNote(result);
 
   // ── Section 2: Horisontberegning ──
-  const horizonYears = currentInput ? currentInput.horizon_years : 5;
   html += '<h2>Horisontberegning efter ' + escapeHtml(horizonYears) + ' år</h2>';
-  if (alt.scenarios.length) {
-    html += '<div class="card"><table><thead><tr>';
-    html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
-    html += '</tr></thead><tbody>';
-    alt.scenarios.forEach((sc) => {
-      const shockLabel = fmtShock(sc.rate_shock);
-      html += '<tr>';
-      html += '<td>' + shockLabel + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start_after_tax) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_end_after_tax) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.rente_and_bidrag_total_after_tax) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.afdrag_total) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.ydelse_total_after_tax) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.restgaeld) + '</td>';
-      html += '<td class="num">' + Number(sc.indfrielseskurs).toFixed(2).replace('.', ',') + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.indfrielse) + '</td>';
-      html += '<td class="num">' + fmtDKK(sc.periodeomkostning) + '</td>';
-      html += '</tr>';
-    });
-    html += '</tbody></table></div>';
-  }
+  if (alt.scenarios.length) html += horizonTable(alt.scenarios);
 
   // ── Section 3: Ydelsesprofil ──
   html += '<h2>Ydelsesprofil</h2>';
@@ -508,7 +144,7 @@ function renderPage(result) {
   });
   html += '</tbody></table></div>';
 
-  document.getElementById('content').innerHTML = html;
+  document.getElementById('results').innerHTML = html;
   // Used by the CSV export
   displayedYears = alt.years;
 }
@@ -538,6 +174,4 @@ function exportCSV() {
 }
 
 loadData();
-</script>
-</body>
-</html>
+{% endblock %}
