@@ -54,7 +54,7 @@ _DAYS_PER_YEAR = Decimal("365.25")
 # kurtage as a fraction of the kursværdi of the obligationer that are bought.
 _INDFRIELSESGEBYR = Decimal(1000)
 _KURTAGE = Decimal("0.002")
-# The institute pays out the kurs of a fixed-rate loan minus this many points.
+# The institute pays out the kurs of a FIXED or CITA loan minus this many points.
 # boligregner.dk uses 0.10: a kurs of 96.04 pays out 95.94.
 _KURSFRADRAG = Decimal("0.10")
 # A smaller restgæld (kr.) is a rounding error of the annuity, not debt.
@@ -443,17 +443,17 @@ class _Schedule:
 def _is_kontantlaan(spec: LoanSpec) -> bool:
     """True when amortization runs on kontantlånshovedstol (at par).
 
-    Kontantlån (flexlån, reference-rate, T-lån) amortize on the mortgage
-    amount (provenu + udst.omk). A FIXED bond with coupon_rate set (deep-discount
-    refinance) also uses the kontantlån path — the borrower amortizes on the cash
-    received, not the bond face value.
+    Kontantlån (flexlån, T-lån, CIBOR, DESTR) amortize on the mortgage
+    amount (provenu + udst.omk). CITA is an obligationslån, as on boligregner.dk;
+    no reference case shows which one CIBOR and DESTR are. A FIXED bond with
+    coupon_rate set (deep-discount refinance) also uses the kontantlån path — the
+    borrower amortizes on the cash received, not the bond face value.
     """
     if spec.loan_type in (
         LoanType.F1,
         LoanType.F3,
         LoanType.F5,
         LoanType.T,
-        LoanType.CITA,
         LoanType.CIBOR,
         LoanType.DESTR,
     ):
@@ -464,10 +464,14 @@ def _is_kontantlaan(spec: LoanSpec) -> bool:
 def _kurs_after_fradrag(spec: LoanSpec) -> Decimal:
     """The kurs that the borrower gets when the loan is paid out.
 
-    Only for FIXED realkredit. The rate of the other loan types already includes
-    the kursfradrag, and a bank loan has none.
+    Only for FIXED and CITA realkredit. The rate of a flexlån or T-lån already
+    includes the kursfradrag, no reference case shows one for CIBOR and DESTR, and
+    a bank loan has none.
     """
-    if spec.loan_type != LoanType.FIXED or spec.component != LoanComponent.REALKREDIT:
+    if (
+        spec.loan_type not in (LoanType.FIXED, LoanType.CITA)
+        or spec.component != LoanComponent.REALKREDIT
+    ):
         return spec.kurs
     kurs = spec.kurs - _KURSFRADRAG
     if kurs <= _ZERO:

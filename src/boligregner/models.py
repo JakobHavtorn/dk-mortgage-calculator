@@ -130,7 +130,7 @@ class LoanSpec(_StrictInput):
         default=Decimal(100),
         description="Current kurs of the obligation, in percent of par. "
         "100 for flexlån (par); e.g. 94.52 for a discounted 4% obligation. "
-        "For FIXED, enter the market kurs: the engine subtracts the kursfradrag of 0.10.",
+        "For FIXED and CITA, enter the market kurs: the engine subtracts the kursfradrag of 0.10.",
     )
     maturity_years: Decimal = Field(
         ...,
@@ -443,7 +443,7 @@ class LoanComponentResult(BaseModel):
     obligationshovedstol: Decimal | None = (
         None  # Bond face value (only for kontantlån where it differs from hovedstol)
     )
-    kurs: Decimal  # paid out, so after the kursfradrag of a FIXED loan
+    kurs: Decimal  # paid out, so after the kursfradrag of FIXED and CITA
     kursvaerdi: Decimal
     udstedelsesomkostninger: Decimal
     kontant: Decimal  # actual cash received

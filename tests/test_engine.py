@@ -742,7 +742,7 @@ class TestHovedstolDerivation:
 
 
 class TestKursfradrag:
-    """A fixed-rate loan pays out its kurs minus 0.10."""
+    """A fixed-rate or CITA loan pays out its kurs minus 0.10."""
 
     @staticmethod
     def _loan(provenu=Decimal(5500719), **changes):
@@ -789,6 +789,22 @@ class TestKursfradrag:
     def test_other_loans_have_no_fradrag(self, changes):
         expected = Decimal(100) if "par_cap" in changes else changes["kurs"]
         assert self._loan(**changes).kurs == expected
+
+    def test_cita_is_an_obligationslaan(self):
+        loan = self._loan(
+            provenu=Decimal(6500495),
+            loan_type=LoanType.CITA,
+            rate=None,
+            reference_rate=Decimal("0.0249"),
+            margin=Decimal("0.0020"),
+            kurs=Decimal("100.13"),
+            udstedelsesomkostninger_kr=Decimal(102544),
+        )
+        assert loan.kurs == Decimal("100.03")
+        # 6,603,039 / 100.03% = 6,601,059, rounded up to 1,000 kr.
+        assert loan.hovedstol == Decimal(6602000)
+        assert loan.obligationshovedstol is None
+        assert loan.kontant == pytest.approx(Decimal(6500495), abs=Decimal("0.01"))
 
     def test_bank_loan_has_no_fradrag(self):
         spec = LoanSpec(
@@ -1807,7 +1823,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),  # ~0.1% — engine rounds to nearest 1000
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.03"),  # wider due to unknown margin split
@@ -2859,7 +2875,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.03"),
@@ -2921,7 +2937,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.03"),
             "horizon_ydelse": Decimal("0.02"),

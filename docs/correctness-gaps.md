@@ -30,9 +30,9 @@ make report
 
 Hovedstol is exact for every loan except:
 
-- **7 of the 13 obligationslån:** 1,000 kr. too high. The site shows the kurs with
-  two decimals, and that rounding is large enough to explain each difference.
-- **CITA:** 1,000 to 4,000 kr. too high, see [gap 1](#gap-1-hovedstol-of-cita).
+- **7 of the 13 fixed-rate obligationslån, and all 3 CITA loans:** 1,000 kr. too
+  high. The site shows the kurs with two decimals, and that rounding is large
+  enough to explain each difference.
 
 For the indfrielse, see [Kurs of fixed-rate loans](#kurs-of-fixed-rate-loans-62).
 
@@ -40,28 +40,12 @@ For the indfrielse, see [Kurs of fixed-rate loans](#kurs-of-fixed-rate-loans-62)
 
 | Gap | Next step |
 |---|---|
-| [1. Hovedstol of CITA](#gap-1-hovedstol-of-cita) | Can be fixed now |
-| [2. F1 rate after the first refinancing](#gap-2-f1-rate-after-the-first-refinancing) | Needs the rate that the site uses |
-| [3. ÅOP of F1, F5 and T-lån](#gap-3-åop-of-f1-f5-and-t-lån) | Needs the cash flow that the site uses |
-| [4. Costs and tax at the indfrielse](#gap-4-costs-and-tax-at-the-indfrielse) | Needs more reference values |
-| [5. Loans without reference cases](#gap-5-loans-without-reference-cases) | Needs reference cases (#16) |
+| [1. F1 rate after the first refinancing](#gap-1-f1-rate-after-the-first-refinancing) | Needs the rate that the site uses |
+| [2. ÅOP of F1, F5 and T-lån](#gap-2-åop-of-f1-f5-and-t-lån) | Needs the cash flow that the site uses |
+| [3. Costs and tax at the indfrielse](#gap-3-costs-and-tax-at-the-indfrielse) | Needs more reference values |
+| [4. Loans without reference cases](#gap-4-loans-without-reference-cases) | Needs reference cases (#16) |
 
-### Gap 1: Hovedstol of CITA
-
-The engine treats CITA as a kontantlån, so its hovedstol is provenu + omkostninger.
-The site seems to treat it as an obligationslån: it divides that amount by the kurs
-after the kursfradrag, here 100.13 − 0.10 = 100.03.
-
-| Case | Engine | Divided by 100.03% | boligregner.dk |
-|---|---|---|---|
-| cita_30 | 2,544,000 | 2,543,022 | 2,543,000 |
-| cita_30_6m | 6,604,000 | 6,601,059 | 6,601,000 |
-| cita_30_afr_12m | 12,184,000 | 12,180,108 | 12,180,000 |
-
-All three cases have the same kurs. CIBOR and DESTR have no reference cases, so we
-do not know if the same is true for them.
-
-### Gap 2: F1 rate after the first refinancing
+### Gap 1: F1 rate after the first refinancing
 
 At 0%, F1 from October 2026 has too little horizon rente (5 cases), and F1 from
 April 2023 has too much (3 cases). The site probably uses another rate after the
@@ -70,16 +54,16 @@ first refinancing. The reference pages do not show it.
 Afdragsfrihed does not make this gap larger: `f1_oct_afr_12m` deviates as much as
 `f1_oct`. The same is true for CITA.
 
-### Gap 3: ÅOP of F1, F5 and T-lån
+### Gap 2: ÅOP of F1, F5 and T-lån
 
 ÅOP is too low for F1 from October 2026 and for F5, and too high for F1 from
 April 2023 and for T-lån. The site does not document its cash flow.
 
 - **Bidrag is not the cause for F1.** The October cases deviate by 0.11 to 0.12 pp
   at a bidragssats of 0.38%, 0.60% and 0.95%.
-- **F1 has the same signs as in gap 2.** One cause for both is possible, but not tested.
+- **F1 has the same signs as in gap 1.** One cause for both is possible, but not tested.
 
-### Gap 4: Costs and tax at the indfrielse
+### Gap 3: Costs and tax at the indfrielse
 
 - **Fixed-rate loans:** at kurs 100 the site adds 565 to 891 kr. that the engine
   omits. For a kontantlån at +2%, 6,200 kr. of the omkostninger are not explained.
@@ -88,9 +72,11 @@ April 2023 and for T-lån. The site does not document its cash flow.
   case shows them. A fixed-rate loan therefore looks at least 1,000 kr. more
   expensive in a comparison.
 
-### Gap 5: Loans without reference cases
+### Gap 4: Loans without reference cases
 
-- CIBOR and DESTR have no reference cases.
+- CIBOR and DESTR have no reference cases. The engine treats them as kontantlån
+  without a kursfradrag, but CITA is an obligationslån with one. We do not know
+  which is right for them.
 - Nothing tests the redemption of a fixed-rate loan with a kurs above 100, a deep
   discount or afdragsfrihed.
 - No reference case holds an after-tax ydelse for F1, F3, F5, T or CITA.
@@ -177,7 +163,7 @@ limits (25.6% above them). The loans of 6 to 12 million kr. show it best:
 |------|--------|----------|--------------|
 | fixed_5pct_30yr_afr | +0.11% | +10.51% | +11.34% |
 | fixed_1pct_6m | +0.08% | +8.45% | +10.29% |
-| cita_30_6m | +0.35% | +6.91% | +9.68% |
+| cita_30_6m | +0.32% | +6.88% | +9.64% |
 
 The engine follows the tax law by default (`tax_deduction="one_person"`).
 The reference cases and the correctness report set `tax_deduction="flat"`,
@@ -203,9 +189,17 @@ of fixed-rate loans is now 0.09%, and was 0.05%.
 
 ### Kontantlån hovedstol and deep-discount bonds (#24)
 
-Flexlån (F1/F3/F5), T-lån, reference-rate loans (CITA/CIBOR/DESTR) and FIXED
+Flexlån (F1/F3/F5), T-lån, CIBOR, DESTR and FIXED
 loans with `coupon_rate` are kontantlån: hovedstol equals kursværdi at par, not
 the inflated obligationshovedstol.
+
+### Hovedstol of CITA
+
+CITA is an obligationslån on boligregner.dk. Its hovedstol is provenu +
+omkostninger, divided by the kurs after the kursfradrag: 100.13 − 0.10 = 100.03.
+Without rounding, that is 22 to 108 kr. above the site for all three cases, and
+they all have the same kurs. The engine used a kontantlån before, and its
+hovedstol was 1,000 to 4,000 kr. too high.
 
 ### Bidrag tax treatment (#24, #40)
 
@@ -224,7 +218,7 @@ years, and its ydelse was up to 1.35% too high.
 
 ÅOP, the horizon and the yearly table use the same payments, with bidrag on the
 restgæld before each payment. Before, the horizon charged bidrag on the original
-hovedstol. That was too high, and it hid part of the F1 deviation in gap 2.
+hovedstol. That was too high, and it hid part of the F1 deviation in gap 1.
 
 ### CITA day count (#37, #60)
 

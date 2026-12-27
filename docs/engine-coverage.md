@@ -59,7 +59,7 @@ mortgage system; this document tracks the engine's scope.
 | Tax on the kursgevinst of a fixed-rate kontantlån | `_TaxRule.tax_on_gain()` | ✅ Implemented |
 | Redemption costs of fixed-rate loans | `_FixedRateRedemption` — 1,000 kr. per loan + 0.2% kurtage when the obligationer are bought | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
-| Kursfradrag of fixed-rate loans | `_kurs_after_fradrag()` — 0.10 points | ✅ Implemented |
+| Kursfradrag of fixed-rate and CITA loans | `_kurs_after_fradrag()` — 0.10 points | ✅ Implemented |
 | Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
 | Custom redemption price | `indfrielseskurs` on `LoanSpec`, not for FIXED | ✅ Implemented |
 
