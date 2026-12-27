@@ -196,6 +196,14 @@ class LoanSpec(_StrictInput):
         "Required for CITA/CIBOR/DESTR; forbidden otherwise. "
         "The borrower's effective rate = reference_rate + margin.",
     )
+    rate_fixed_until: date | None = Field(
+        default=None,
+        description="The date of the first refinancing or rate change, e.g. 2031-01-01 "
+        "for an F5 that is refinanced in January 2031. A renteændring starts there. "
+        "Default: 1, 3 or 5 years after start_date for F1/F3/F5, 1 year for T, the next "
+        "1 January or 1 July for CITA, and the next quarter for CIBOR. Not for FIXED "
+        "(the rate never changes) or DESTR (it changes every day).",
+    )
     par_cap: bool = Field(
         default=False,
         description="When True, cap the realkredit hovedstol at the component's "
@@ -262,6 +270,11 @@ class LoanSpec(_StrictInput):
                 )
         elif self.coupon_rate is not None:
             raise ValueError("coupon_rate is only for FIXED")
+        if (
+            self.loan_type in (LoanType.FIXED, LoanType.DESTR)
+            and self.rate_fixed_until is not None
+        ):
+            raise ValueError("rate_fixed_until is not for FIXED or DESTR")
         if self.udstedelsesomkostninger_kr is not None and (
             self.udstedelsesomkostninger_pct != 0
         ):
@@ -356,7 +369,8 @@ class CalculatorInput(_StrictInput):
     )
     rate_shocks: list[Decimal] = Field(
         default_factory=lambda: [Decimal("-0.02"), Decimal(0), Decimal("+0.02")],
-        description="Renteændring scenarios for horizon analysis: -0.02, 0, +0.02 → -2%, 0%, +2%.",
+        description="Renteændring scenarios for horizon analysis: -0.02, 0, +0.02 → "
+        "-2%, 0%, +2%. Each loan changes rate at its rate_fixed_until.",
     )
     ejendomsvaerdi: Decimal | None = Field(
         default=None,
@@ -377,6 +391,16 @@ class CalculatorInput(_StrictInput):
             raise ValueError("ejendomstype is required when ejendomsvaerdi is set")
         if self.ejendomstype is not None and self.ejendomsvaerdi is None:
             raise ValueError("ejendomsvaerdi is required when ejendomstype is set")
+        return self
+
+    @model_validator(mode="after")
+    def rates_change_after_the_start(self) -> CalculatorInput:
+        for alternative in self.alternatives:
+            for loan in alternative.components:
+                if loan.rate_fixed_until and loan.rate_fixed_until < self.start_date:
+                    raise ValueError(
+                        f"rate_fixed_until in {alternative.label!r} is before start_date"
+                    )
         return self
 
     @property
@@ -431,6 +455,8 @@ class LoanComponentResult(BaseModel):
     # kr./md once afdrag starts, at today's rate. None without afdragsfrihed.
     monthly_ydelse_with_afdrag_before_tax: Decimal | None = None
     aap_before_tax: Decimal  # effective annual rate as a fraction
+    # When a renteændring starts. None for FIXED (never) and DESTR (every day).
+    rate_fixed_until: date | None = None
     interest_only_years: int = 0
     # T-lån: kr./md without bidrag. Above the input if that was too low to pay off
     # the loan within maturity_years. None for other loans.

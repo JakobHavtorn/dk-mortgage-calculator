@@ -430,6 +430,9 @@ function loanPaymentRows(loan) {
   if (loan.monthly_ydelse_with_afdrag_before_tax !== null) {
     html += row('Ydelse f.s. fra år ' + (loan.interest_only_years + 1) + ', når afdrag begynder, ' + name, fmtDKK(loan.monthly_ydelse_with_afdrag_before_tax) + ' kr./md');
   }
+  if (loan.rate_fixed_until !== null) {
+    html += row('Renten er fast til, ' + name, new Date(loan.rate_fixed_until).toLocaleDateString('da-DK'));
+  }
   if (loan.fixed_monthly_ydelse !== null) {
     html += row('Fast ydelse før bidrag, ' + name, fmtDKK(loan.fixed_monthly_ydelse) + ' kr./md');
   }

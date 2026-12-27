@@ -7,7 +7,8 @@ Implementation:
   - hovedstol derivation from desired provenu (inverts kurs + costs)
   - one schedule per loan and rate change, see _Schedule
   - ÅOP via IRR on the net cash-flow stream (Newton's method)
-  - horizon: change the rate at the start, sum the payments, redeem the loan
+  - horizon: change the rate when the loan is refinanced, sum the payments,
+    redeem the loan
   - bond payoff at horizon (indfrielseskurs × restgæld / 100)
   - periodeomkostning = ydelse_total_after_tax + indfrielse − provenu
   - tax deduction (rentefradrag) of interest + bidrag, see _TaxRule
@@ -47,6 +48,7 @@ _ZERO = Decimal(0)
 _ONE = Decimal(1)
 _DAYS_360 = Decimal(360)
 _DAYS_365 = Decimal(365)
+_DAYS_PER_YEAR = Decimal("365.25")
 _DEFAULT_PREPAYMENT_PREMIUM = Decimal("0.005")
 # A smaller restgæld (kr.) is a rounding error of the annuity, not debt.
 _PAID_OFF = Decimal("0.005")
@@ -218,7 +220,7 @@ def _effective_rate(spec: LoanSpec) -> Decimal:
     return _amortization_rate(spec) + spec.bidragssats
 
 
-# ─── Rate-path abstraction: universal per-month rate array ──────────
+# ─── Rates ───────────────────────────────────────────────────────────
 
 
 def _daily_to_monthly(annual_rate: Decimal) -> Decimal:
@@ -230,50 +232,57 @@ def _daily_to_monthly(annual_rate: Decimal) -> Decimal:
     return (_ONE + annual_rate / Decimal(360)) ** 30 - _ONE
 
 
-def _cita_rate_adjustment(reference_rate: Decimal, ppy: int) -> Decimal:
-    """Convert a CITA reference rate to a nominal annual equivalent.
+def _annual_rate(spec: LoanSpec, shock: Decimal) -> Decimal:
+    """The nominal annual rate of a loan after a renteændring, without bidrag.
 
-    CITA is quoted as a nominal annual rate on an ACT/360 day-count basis.
-    Danish realkredit accrues interest on ACT/365, and CITA loans pay quarterly
-    (ppy=4).  Two conversions bring the engine's nominal rate in line with
-    boligregner.dk:
-
-    1. Day-count conversion  ACT/360 → ACT/365:  rate_365 = rate × 360/365
-    2. Compounding conversion  annual → quarterly:
-       quarterly = (1 + rate_365)^(1/ppy) − 1,  nominal = quarterly × ppy
+    CITA is quoted for a year of 360 days, but the loan accrues over 365.
     """
-    rate_365 = reference_rate * _DAYS_360 / _DAYS_365
-    periodic = (_ONE + rate_365) ** (_ONE / Decimal(ppy)) - _ONE
-    return periodic * Decimal(ppy)
-
-
-def _rate_path(
-    spec: LoanSpec, shock: Decimal, n_months: int, ppy: int = 12
-) -> list[Decimal]:
-    """Return a per-period annual rate array for n_months.
-
-    Bidragssats is not in these rates; _Schedule adds bidrag to each payment.
-    """
-
+    if spec.loan_type == LoanType.FIXED:
+        return spec.nominal_rate
     if spec.loan_type not in REFERENCE_RATE_TYPES:
-        amort_rate = _amortization_rate(spec)
-        if spec.loan_type == LoanType.FIXED:
-            rate = amort_rate
-        else:
-            rate = amort_rate + shock
-        return [rate] * n_months
-
-    ref = spec.reference_rate  # type: ignore[union-attr]
-    margin = spec.margin  # type: ignore[union-attr]
-    shocked_ref = ref + shock
+        return spec.nominal_rate + shock
+    reference_rate = spec.reference_rate + shock
     if spec.loan_type == LoanType.DESTR:
-        monthly_equiv = _daily_to_monthly(shocked_ref)
-        rate = monthly_equiv * _TWELVE + margin
+        reference_rate = _daily_to_monthly(reference_rate) * _TWELVE
     elif spec.loan_type == LoanType.CITA:
-        rate = _cita_rate_adjustment(shocked_ref, ppy) + margin
-    else:
-        rate = shocked_ref + margin
-    return [rate] * n_months
+        reference_rate = reference_rate * _DAYS_360 / _DAYS_365
+    return reference_rate + spec.margin
+
+
+# ─── When the rate changes ───────────────────────────────────────────
+
+_YEARS_AT_ONE_RATE = {LoanType.F1: 1, LoanType.F3: 3, LoanType.F5: 5, LoanType.T: 1}
+_MONTHS_BETWEEN_FIXINGS = {LoanType.CITA: 6, LoanType.CIBOR: 3}
+
+
+def _add_years(start: date, years: int) -> date:
+    """The anniversary of start; 1 March for 29 February in a common year."""
+    try:
+        return start.replace(year=start.year + years)
+    except ValueError:
+        return date(start.year + years, 3, 1)
+
+
+def _rate_fixed_until(spec: LoanSpec, start: date) -> date | None:
+    """The date of the first rate change. None when no date applies."""
+    if spec.rate_fixed_until is not None:
+        return spec.rate_fixed_until
+    if spec.loan_type in _YEARS_AT_ONE_RATE:
+        return _add_years(start, _YEARS_AT_ONE_RATE[spec.loan_type])
+    if spec.loan_type in _MONTHS_BETWEEN_FIXINGS:
+        months = _MONTHS_BETWEEN_FIXINGS[spec.loan_type]
+        month = ((start.month - 1) // months + 1) * months + 1
+        return date(start.year + month // 12, month % 12, 1)
+    return None
+
+
+def _payments_at_first_rate(spec: LoanSpec, start: date) -> int:
+    """The number of payments before the first rate change, to the nearest one."""
+    until = _rate_fixed_until(spec, start)
+    if until is None:
+        return 0
+    years = Decimal((until - start).days) / _DAYS_PER_YEAR
+    return round(years * spec.payments_per_year)
 
 
 def _annuity_payment(
@@ -296,61 +305,38 @@ def _periods(spec: LoanSpec) -> int:
     return int(_qceil(spec.maturity_years * Decimal(spec.payments_per_year)))
 
 
-def _fixed_payment(
-    spec: LoanSpec, hovedstol: Decimal, annual_rates: list[Decimal]
-) -> Decimal | None:
-    """The T-lån payment per payment period, without bidrag. None for other loans.
-
-    A T-lån must be paid off within maturity_years at each of annual_rates. If the
-    agreed payment is too low for that, the payment is the lowest one that is not.
-    """
-    if spec.fixed_monthly_ydelse is None:
-        return None
-    ppy = spec.payments_per_year
-    agreed = spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
-    periods = _periods(spec) - spec.interest_only_years * ppy
-    lowest = (
-        _annuity_payment(hovedstol, _periodic_rate(rate, ppy), periods)
-        for rate in annual_rates
-    )
-    return max(agreed, *lowest)
-
-
 def _amortize(
     hovedstol: Decimal,
-    rate_path: list[Decimal],
-    n_months: int,
-    interest_only_months: int = 0,
-    payment: Decimal | None = None,
-    ppy: int = 12,
+    annual_rates: list[Decimal],
+    ppy: int,
+    interest_only_periods: int = 0,
+    fixed_payment: Decimal | None = None,
 ) -> Iterator[tuple[Decimal, Decimal, Decimal]]:
     """Yield (interest, principal, balance) per period until the loan is paid off.
 
-    rate_path: per-period nominal annual rates.
-        The periodic rate for period i is rate_path[i] / ppy.
-    interest_only_months: if > 0, the first N periods are interest-only
-        (principal=0, balance unchanged).  The annuity payment is then
-        computed over the remaining periods with the same balance.
-    payment: if provided (T-lån mode), use this fixed periodic payment
-        instead of computing it from n_months. The loan can then end before
-        n_months, with a smaller last payment.
-
-    Since rate paths are constant per scenario, the payment is computed once
-    at the start and never changes.
+    annual_rates: the nominal annual rate of each period of the full term. When
+        it changes, the payment changes to the annuity over the periods left.
+    interest_only_periods: the first periods have no principal; the annuity then
+        runs over the rest.
+    fixed_payment: the agreed T-lån payment. It rises only when it is too low to
+        pay off the loan within the term, and the loan can end early, with a
+        smaller last payment.
     """
     balance = hovedstol
-
-    if payment is None:
-        amort_months = n_months - interest_only_months
-        r0 = _periodic_rate(rate_path[0], ppy)
-        payment = _annuity_payment(hovedstol, r0, amort_months)
-
-    for month_idx in range(n_months):
+    payment = fixed_payment
+    last_rate: Decimal | None = None
+    for i, annual_rate in enumerate(annual_rates):
         if balance == _ZERO:
             return
-        interest = balance * _periodic_rate(rate_path[month_idx], ppy)
+        r = _periodic_rate(annual_rate, ppy)
+        if annual_rate != last_rate:
+            periods = len(annual_rates) - max(i, interest_only_periods)
+            annuity = _annuity_payment(balance, r, periods)
+            payment = annuity if fixed_payment is None else max(payment, annuity)
+            last_rate = annual_rate
+        interest = balance * r
         principal = _ZERO
-        if month_idx >= interest_only_months:
+        if i >= interest_only_periods:
             principal = payment - interest
             if balance - principal < _PAID_OFF:
                 principal = balance
@@ -392,22 +378,30 @@ class _Schedule:
     payments: list[_Termin]
 
     @classmethod
-    def of(cls, spec: LoanSpec, hovedstol: Decimal, shock: Decimal) -> _Schedule:
-        """The schedule of a loan whose rate changes by ``shock`` at the start."""
+    def of(
+        cls,
+        spec: LoanSpec,
+        hovedstol: Decimal,
+        shock: Decimal = _ZERO,
+        payments_before_shock: int = 0,
+    ) -> _Schedule:
+        """The schedule of a loan whose rate changes by ``shock`` after some payments."""
         ppy = spec.payments_per_year
         n = _periods(spec)
-        path = _rate_path(spec, shock, n, ppy)
-        bidragssats = _periodic_rate(spec.bidragssats, ppy)
-        # The loan starts at today's rate, so its payment there is the lowest one.
-        payment = _fixed_payment(spec, hovedstol, [spec.nominal_rate, path[0]])
+        before = min(payments_before_shock, n)
         periods = _amortize(
             hovedstol,
-            path,
-            n,
-            interest_only_months=spec.interest_only_years * ppy,
-            payment=payment,
-            ppy=ppy,
+            [_annual_rate(spec, _ZERO)] * before
+            + [_annual_rate(spec, shock)] * (n - before),
+            ppy,
+            interest_only_periods=spec.interest_only_years * ppy,
+            fixed_payment=(
+                spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
+                if spec.fixed_monthly_ydelse is not None
+                else None
+            ),
         )
+        bidragssats = _periodic_rate(spec.bidragssats, ppy)
         return cls(
             hovedstol,
             ppy,
@@ -675,10 +669,14 @@ def _compute_component(
     n = _periods(spec)
     io_months = spec.interest_only_years * ppy
 
-    schedule = _Schedule.of(spec, hovedstol, _ZERO)
+    schedule = _Schedule.of(spec, hovedstol)
 
-    fixed_payment = _fixed_payment(spec, hovedstol, [annuity_rate])
-    payment = fixed_payment or _annuity_payment(hovedstol, r, n - io_months)
+    payment = _annuity_payment(hovedstol, r, n - io_months)
+    fixed_payment: Decimal | None = None
+    if spec.fixed_monthly_ydelse is not None:
+        # A T-lån must be paid off within maturity_years
+        agreed = spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
+        fixed_payment = payment = max(agreed, payment)
     payment_with_afdrag: Decimal | None = None
     if io_months > 0:
         payment_with_afdrag = payment
@@ -841,15 +839,24 @@ def _horizon_scenarios(
     tax: _TaxRule,
     rate_shocks: list[Decimal],
     total_provenu: Decimal,
+    start: date,
 ) -> list[ScenarioRow]:
-    """For each rate shock: the payments up to the horizon and the payoff there."""
+    """For each rate shock: the payments up to the horizon and the payoff there.
+
+    Each loan keeps its rate until its first rate change after start.
+    """
     # At the original rate, so the same for all shocks.
     ydelse_start = sum((comp.monthly_ydelse_after_tax for _, comp in components), _ZERO)
 
     rows: list[ScenarioRow] = []
     for shock in rate_shocks:
         loans = [
-            (spec, _Schedule.of(spec, comp.hovedstol, shock))
+            (
+                spec,
+                _Schedule.of(
+                    spec, comp.hovedstol, shock, _payments_at_first_rate(spec, start)
+                ),
+            )
             for spec, comp in components
         ]
 
@@ -975,7 +982,7 @@ def _amortization_years(
 
     The tax rule applies to each year's rente + bidrag.
     """
-    schedules = [_Schedule.of(spec, comp.hovedstol, _ZERO) for spec, comp in components]
+    schedules = [_Schedule.of(spec, comp.hovedstol) for spec, comp in components]
     n_years = int(_qceil(max(spec.maturity_years for spec, _ in components)))
     years: list[AmortizationYear] = []
     for year in range(1, n_years + 1):
@@ -1002,16 +1009,6 @@ def _amortization_years(
     return years
 
 
-def _horizon_date(start: date, horizon_years: int) -> date:
-    """The last day of the horizon: the day before the anniversary of the start."""
-    year = start.year + horizon_years
-    try:
-        anniversary = start.replace(year=year)
-    except ValueError:  # 29 February in a year that is not a leap year
-        anniversary = date(year, 3, 1)
-    return anniversary - timedelta(days=1)
-
-
 # ─── The interface: calculate() ─────────────────────────────────────
 
 
@@ -1023,7 +1020,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
     horizon, periodeomkostning) is hidden inside.
     """
     horizon_years = input.horizon_years
-    horizon_date = _horizon_date(input.start_date, horizon_years)
+    horizon_date = _add_years(input.start_date, horizon_years) - timedelta(days=1)
 
     tax = _TaxRule.from_input(input)
     alt_summaries: list[AlternativeSummary] = []
@@ -1097,13 +1094,23 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
                 monthly_ydelse_before_tax=ydelse_bs,
                 monthly_ydelse_after_tax=ydelse_es,
                 aap_before_tax=aap,
-                components=[r for _, r in comp_results],
+                components=[
+                    r.model_copy(
+                        update={
+                            "rate_fixed_until": _rate_fixed_until(
+                                spec, input.start_date
+                            )
+                        }
+                    )
+                    for spec, r in comp_results
+                ],
                 scenarios=_horizon_scenarios(
                     comp_results,
                     horizon_years,
                     tax,
                     input.rate_shocks,
                     input.desired_provenu,
+                    input.start_date,
                 ),
                 years=_amortization_years(comp_results, tax),
             )

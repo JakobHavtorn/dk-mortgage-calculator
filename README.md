@@ -9,7 +9,7 @@ Given a desired net cash amount (ønsket provenu) and a set of financing alterna
 1. **Derives hovedstol** — inverts the obligation price and issue costs to determine the gross loan principal needed to hit the desired net cash.
 2. **Computes ydelse** — level payment (annuity) including coupon rate + bidragssats (administration fee), as an amount per month. Loans that pay quarterly are converted.
 3. **Computes ÅOP** — annual percentage rate of charge via IRR on the actual cash-flow stream (accounts for discount obligations correctly).
-4. **5-year horizon analysis** — amortizes each loan for the horizon period, applies rate shocks (−2%, 0%, +2%), and computes:
+4. **5-year horizon analysis** — amortizes each loan for the horizon period, applies rate shocks (−2%, 0%, +2%) from the date of the first refinancing (`rate_fixed_until`), and computes:
    - Total interest (after tax deduction at the Danish rentefradrag rate)
    - Total principal paid
    - Remaining debt (restgæld)

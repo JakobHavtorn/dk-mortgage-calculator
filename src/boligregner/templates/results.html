@@ -685,6 +685,8 @@ const LOAN_TYPES = [
 
 // Loan types that have a kurs (only fixed obligations trade at a discount)
 const TYPES_WITH_KURS = ['fixed'];
+// Loan types with a date for the first rate change, and the default without one
+const RATE_FIXED_FOR = { f1: '1 år', f3: '3 år', f5: '5 år', t: '1 år', cita: 'næste halvår', cibor: 'næste kvartal' };
 
 // Reference-rate loan types (need reference_rate + margin instead of direct rate)
 const REF_TYPES = ['cita', 'cibor', 'destr'];
@@ -940,6 +942,9 @@ function buildAltBlock(alt, idx, isNew) {
     if (rt === 't') {
       html += '<div class="form-field"><label>Faste ydelse (kr./md)</label><input class="comp-fixed-ydelse" type="number" step="any" min="0" value="' + (realkredit.fixed_monthly_ydelse ? escapeHtml(realkredit.fixed_monthly_ydelse) : '') + '"></div>';
     }
+    if (RATE_FIXED_FOR[rt]) {
+      html += '<div class="form-field"><label>Renten er fast til (tom: ' + RATE_FIXED_FOR[rt] + ')</label><input class="comp-rate-fixed-until" type="date" value="' + escapeHtml(realkredit.rate_fixed_until || '') + '"></div>';
+    }
     html += '<div class="form-field"><label>Afdragsfrihed (år)</label><input class="comp-io" type="number" step="1" min="0" max="10" value="' + escapeHtml(realkredit.interest_only_years) + '"></div>';
   }
   html += '</div>';
@@ -1001,6 +1006,8 @@ function syncBlockFormToAltData(block) {
     if (kursEl) realkredit.kurs = kursEl.value;
     const fyEl = block.querySelector('.comp-fixed-ydelse');
     if (realkredit.loan_type === 't' && fyEl) realkredit.fixed_monthly_ydelse = fyEl.value;
+    const fixedUntilEl = block.querySelector('.comp-rate-fixed-until');
+    if (fixedUntilEl) realkredit.rate_fixed_until = fixedUntilEl.value || null;
     const ioEl = block.querySelector('.comp-io');
     if (ioEl) realkredit.interest_only_years = parseInt(ioEl.value, 10) || 0;
     const issueEl = block.querySelector('.comp-issue');
@@ -1036,6 +1043,7 @@ function onLoanTypeChange(select) {
 
   if (realkredit) {
     realkredit.loan_type = newType;
+    realkredit.rate_fixed_until = null;
     if (REF_TYPES.includes(newType)) {
       if (!realkredit.reference_rate) realkredit.reference_rate = '0.0315';
       if (!realkredit.margin) realkredit.margin = '0.0025';
@@ -1182,57 +1190,11 @@ function gatherFormInput() {
 
   input.alternatives = [];
   document.querySelectorAll('.alt-block').forEach((block) => {
-    const altData = JSON.parse(block.dataset.altData);
-    const labelInput = block.querySelector('.alt-label-input');
-    if (labelInput) altData.label = labelInput.value;
-
+    const altData = syncBlockFormToAltData(block);
     const realkredit = altData.components.find(c => c.component === 'realkredit');
     const bank = altData.components.find(c => c.component === 'bank');
 
-    const loanType = block.querySelector('.comp-loan-type').value;
-
-    if (realkredit) {
-      realkredit.loan_type = loanType;
-      if (REF_TYPES.includes(loanType)) {
-        const refRate = block.querySelector('.comp-ref-rate');
-        const margin = block.querySelector('.comp-margin');
-        realkredit.reference_rate = refRate ? String(Number(refRate.value) / 100) : '0';
-        realkredit.margin = margin ? String(Number(margin.value) / 100) : '0';
-        realkredit.rate = null;
-      } else {
-        const rateEl = block.querySelector('.comp-rate');
-        if (rateEl) realkredit.rate = String(Number(rateEl.value) / 100);
-        realkredit.reference_rate = null;
-        realkredit.margin = null;
-      }
-      const kursEl = block.querySelector('.comp-kurs');
-      if (kursEl) {
-        realkredit.kurs = kursEl.value;
-      } else {
-        realkredit.kurs = '100';
-      }
-      const fyEl = block.querySelector('.comp-fixed-ydelse');
-      if (loanType === 't') {
-        realkredit.fixed_monthly_ydelse = fyEl ? fyEl.value : '9900';
-      } else {
-        realkredit.fixed_monthly_ydelse = null;
-      }
-      const ioEl = block.querySelector('.comp-io');
-      if (ioEl) realkredit.interest_only_years = parseInt(ioEl.value, 10) || 0;
-      const issueEl = block.querySelector('.comp-issue');
-      if (issueEl) {
-        if (issueEl.dataset.mode === 'nominal') {
-          realkredit.udstedelsesomkostninger_kr = issueEl.value;
-          realkredit.udstedelsesomkostninger_pct = '0';
-        } else {
-          realkredit.udstedelsesomkostninger_pct = String(Number(issueEl.value) / 100);
-          realkredit.udstedelsesomkostninger_kr = null;
-        }
-      }
-    }
-
     const bankShareEl = block.querySelector('.comp-bank-share');
-    const bankRateEl = block.querySelector('.comp-bank-rate');
     let bankShare = bank ? (bankShareEl ? Number(bankShareEl.value) / 100 : 0.20) : 0;
     bankShare = Math.max(0, Math.min(1, bankShare));
 
@@ -1242,14 +1204,16 @@ function gatherFormInput() {
     }
 
     if (realkredit) realkredit.provenu_share = String(1 - bankShare);
-    if (bank) {
-      bank.provenu_share = String(bankShare);
-      if (bankRateEl) bank.rate = String(Number(bankRateEl.value) / 100);
-    }
+    if (bank) bank.provenu_share = String(bankShare);
 
     input.alternatives.push(altData);
   });
   checkBankLoans(input);
+  for (const alt of input.alternatives) {
+    if (alt.components.some(c => c.rate_fixed_until && c.rate_fixed_until < input.start_date)) {
+      throw new Error('Datoen i "Renten er fast til" er før startdatoen i ' + alt.label + '.');
+    }
+  }
   return input;
 }
 
