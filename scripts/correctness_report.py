@@ -76,6 +76,37 @@ Row = tuple[str, str, str, str, str, str]
 SummaryRow = tuple[str, str, str, str, str, str, str]
 
 
+# The horizon of a reference case: its key per renteændring, the short names that
+# horizon_0pct uses, and the label of each ScenarioRow field.
+HORIZONS = {
+    Decimal(0): "horizon_0pct",
+    Decimal("-0.02"): "horizon_-2pct",
+    Decimal("0.02"): "horizon_+2pct",
+}
+SHORT_NAMES = {
+    "rente": "rente_and_bidrag_total_after_tax",
+    "afdrag": "afdrag_total",
+    "ydelse": "ydelse_total_after_tax",
+    "ydelse_start": "monthly_ydelse_start_after_tax",
+    "ydelse_slut": "monthly_ydelse_end_after_tax",
+}
+HORIZON_LABELS = {
+    "monthly_ydelse_start_after_tax": "Horizon ydelse start",
+    "monthly_ydelse_end_after_tax": "Horizon ydelse slut",
+    "rente_and_bidrag_total_after_tax": "Horizon rente",
+    "afdrag_total": "Horizon afdrag",
+    "ydelse_total_after_tax": "Horizon ydelse",
+    "restgaeld": "Horizon restgæld",
+    "indfrielsesomkostninger_after_tax": "Indfrielsesomk.",
+    "indfrielse": "Indfrielse",
+    "periodeomkostning": "Periodeomkostning",
+}
+
+
+def _shock_label(shock: Decimal) -> str:
+    return f"{int(shock * 100):+d}%"
+
+
 def _case_summary_rows(case: dict) -> list[SummaryRow]:
     """One descriptive row per case for the summary table."""
     inp = case["input"]
@@ -159,51 +190,20 @@ def _rows_for_case(case: dict) -> list[Row]:
             )
         )
 
-    h0 = exp.get("horizon_0pct")
-    if h0:
-        row = _horizon_row(result, 0, Decimal(0))
-        if "rente" in h0:
+    for shock, key in HORIZONS.items():
+        row = _horizon_row(result, 0, shock)
+        for name, expected in exp.get(key, {}).items():
+            field = SHORT_NAMES.get(name, name)
+            label = HORIZON_LABELS[field]
+            actual = getattr(row, field)
             rows.append(
                 (
                     cid,
-                    "Horizon rente",
-                    _money(row.rente_and_bidrag_total_after_tax),
-                    _money(h0["rente"]),
-                    _abs_money(row.rente_and_bidrag_total_after_tax, h0["rente"]),
-                    _rel_diff(row.rente_and_bidrag_total_after_tax, h0["rente"]),
-                )
-            )
-        if "afdrag" in h0:
-            rows.append(
-                (
-                    cid,
-                    "Horizon afdrag",
-                    _money(row.afdrag_total),
-                    _money(h0["afdrag"]),
-                    _abs_money(row.afdrag_total, h0["afdrag"]),
-                    _rel_diff(row.afdrag_total, h0["afdrag"]),
-                )
-            )
-        if "ydelse" in h0:
-            rows.append(
-                (
-                    cid,
-                    "Horizon ydelse",
-                    _money(row.ydelse_total_after_tax),
-                    _money(h0["ydelse"]),
-                    _abs_money(row.ydelse_total_after_tax, h0["ydelse"]),
-                    _rel_diff(row.ydelse_total_after_tax, h0["ydelse"]),
-                )
-            )
-        if "restgaeld" in h0:
-            rows.append(
-                (
-                    cid,
-                    "Horizon restgæld",
-                    _money(row.restgaeld),
-                    _money(h0["restgaeld"]),
-                    _abs_money(row.restgaeld, h0["restgaeld"]),
-                    _rel_diff(row.restgaeld, h0["restgaeld"]),
+                    label if shock == 0 else f"{label} ({_shock_label(shock)})",
+                    _money(actual),
+                    _money(expected),
+                    _abs_money(actual, expected),
+                    _rel_diff(actual, expected),
                 )
             )
 
@@ -212,8 +212,7 @@ def _rows_for_case(case: dict) -> list[Row]:
         for shock, expected_kurs in gns_refs.items():
             row = _horizon_row(result, 0, shock)
             actual_kurs = row.indfrielseskurs
-            shock_label = f"{int(float(shock) * 100):+d}%"
-            metric = f"Gns.kurs ({shock_label})"
+            metric = f"Indfrielseskurs ({_shock_label(shock)})"
             rows.append(
                 (
                     cid,

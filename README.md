@@ -154,12 +154,13 @@ uv run pytest tests/ -v
 
 - **Provenu**: The net cash the borrower wants to receive after all costs.
 - **Hovedstol**: The gross loan principal. For discount obligations, this is higher than the provenu because the bond trades below par.
-- **Kursværdi**: Hovedstol × kurs/100 — the market value of the loan.
+- **Kursfradrag**: The 0.10 points that a fixed-rate or CITA loan pays out below the market kurs. Enter the market kurs; the engine subtracts the fradrag.
+- **Kursværdi**: Hovedstol × kurs/100, with the kurs after the kursfradrag — what the loan pays out before costs.
 - **Udstedelsesomkostninger**: Issue costs as a fraction of hovedstol.
 - **Bidragssats**: Annual administration fee on the restgæld, paid on top of rente and afdrag. It falls as the loan is paid off.
 - **ÅOP**: Årlige omkostninger i procent — the effective annual cost rate including all fees.
 - **Periodeomkostning**: Total cost of borrowing over the horizon period (ydelse + indfrielse − provenu), after tax.
-- **Indfrielse**: Redemption payoff at the horizon date.
+- **Indfrielse**: Redemption payoff at the horizon date. For fixed-rate loans it includes redemption costs, and for a kontantlån tax on the kursgevinst.
 - **Rentefradrag**: Tax deduction on interest and bidrag (default 33.6%, and 8 percentage points less above a yearly limit).
 - **Friværdi**: Equity — property value minus remaining debt.
 - **Konvertering**: Replacing an existing fixed-rate loan with a new one at a different coupon rate.
