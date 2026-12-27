@@ -21,39 +21,45 @@ make report
 
 | Loan type (cases) | ÅOP (pp) | Horizon rente, 0% | Horizon rente, ±2% |
 |---|---|---|---|
-| Fixed (15) | −0.02 | −0.15% | −0.1% |
+| Fixed (15) | −0.01 | +0.15% | +0.1% |
 | F3 (2) | −0.02 | −0.08% | −1.1% |
 | F5 (1) | −0.05 | −0.03% | −0.5% |
 | F1 (8) | −0.12 | −2.52% | −3.4% |
 | T (6) | +0.06 | +0.97% | +1.1% |
 | CITA (3) | −0.02 | +0.37% | +2.4% |
 
-Hovedstol is exact for every kontantlån, and up to 0.10% too low for every
-obligationslån ([gap 1](#gap-1-kursfradrag-of-obligationslån)). For the
-indfrielse, see [Kurs of fixed-rate loans](#kurs-of-fixed-rate-loans-62).
+Hovedstol is exact for every loan except:
+
+- **7 of the 13 obligationslån:** 1,000 kr. too high. The site shows the kurs with
+  two decimals, and that rounding is large enough to explain each difference.
+- **CITA:** 1,000 to 4,000 kr. too high, see [gap 1](#gap-1-hovedstol-of-cita).
+
+For the indfrielse, see [Kurs of fixed-rate loans](#kurs-of-fixed-rate-loans-62).
 
 ## Open gaps
 
 | Gap | Next step |
 |---|---|
-| [1. Kursfradrag of obligationslån](#gap-1-kursfradrag-of-obligationslån) | Can be fixed now |
+| [1. Hovedstol of CITA](#gap-1-hovedstol-of-cita) | Can be fixed now |
 | [2. F1 rate after the first refinancing](#gap-2-f1-rate-after-the-first-refinancing) | Needs the rate that the site uses |
 | [3. ÅOP of F1, F5 and T-lån](#gap-3-åop-of-f1-f5-and-t-lån) | Needs the cash flow that the site uses |
 | [4. Costs and tax at the indfrielse](#gap-4-costs-and-tax-at-the-indfrielse) | Needs more reference values |
 | [5. Loans without reference cases](#gap-5-loans-without-reference-cases) | Needs reference cases (#16) |
 
-### Gap 1: Kursfradrag of obligationslån
+### Gap 1: Hovedstol of CITA
 
-boligregner.dk pays out the kurs minus 0.10. The pages of December 2026 show it:
-kursværdi / obligationshovedstol is 95.94 at a kurs of 96.04, and 91.73 at 91.83.
-The comparison page shows the same values as "Gns.kurs".
+The engine treats CITA as a kontantlån, so its hovedstol is provenu + omkostninger.
+The site seems to treat it as an obligationslån: it divides that amount by the kurs
+after the kursfradrag, here 100.13 − 0.10 = 100.03.
 
-The engine has no kursfradrag. So the hovedstol, restgæld and indfrielse of an
-obligationslån are about 0.1% too low.
+| Case | Engine | Divided by 100.03% | boligregner.dk |
+|---|---|---|---|
+| cita_30 | 2,544,000 | 2,543,022 | 2,543,000 |
+| cita_30_6m | 6,604,000 | 6,601,059 | 6,601,000 |
+| cita_30_afr_12m | 12,184,000 | 12,180,108 | 12,180,000 |
 
-Test: with the kurs reduced by 0.10, the hovedstol of all 13 obligationslån is
-exact or 1,000 kr. too high. Without it, they are 2,000 to 12,000 kr. too low.
-The 1,000 kr. is one step of `round_up_1000`, and its cause is not known.
+All three cases have the same kurs. CIBOR and DESTR have no reference cases, so we
+do not know if the same is true for them.
 
 ### Gap 2: F1 rate after the first refinancing
 
@@ -138,14 +144,17 @@ have the same obligation. Thus only four values test the model.
 
 | Renteændring | Indfrielseskurs (points) | Indfrielse | Periodeomkostning |
 |---|---|---|---|
-| −2% | −0.01 to −0.13 | −0.10% to −0.11% | −0.5% to −0.6% |
-| 0% | −0.10 to −0.22 | −0.19% to −0.20% | −1.0% to −1.2% |
-| +2% | −0.11 to −0.25 | −0.21% to −0.27% | −2.2% to −3.0% |
+| −2% | −0.01 to −0.02 | −0.01% to +0.02% | −0.06% to +0.02% |
+| 0% | −0.10 to −0.12 | −0.07% to −0.10% | −0.4% to −0.5% |
+| +2% | −0.11 to −0.19 | −0.10% to −0.20% | −1.4% to −1.7% |
 
 Before this model, the largest deviations were 11.8 points of kurs and 105% of the
 periodeomkostning (the kontantlån at +2%).
 
-About half of the rest comes from the kursfradrag, see [gap 1](#gap-1-kursfradrag-of-obligationslån).
+The [kursfradrag](#kursfradrag-of-fixed-rate-loans) removed more than half of the
+deviation of the indfrielse at −2% and 0%. For the kontantlån at +2% it made the
+omkostninger worse (−1.1% → −1.8%): the old obligationsrestgæld was too low, and
+that hid part of the tax that we cannot explain.
 
 ### Data that would test the model
 
@@ -166,7 +175,7 @@ limits (25.6% above them). The loans of 6 to 12 million kr. show it best:
 
 | Case | `flat` | `couple` | `one_person` |
 |------|--------|----------|--------------|
-| fixed_5pct_30yr_afr | +0.01% | +10.40% | +11.23% |
+| fixed_5pct_30yr_afr | +0.11% | +10.51% | +11.34% |
 | fixed_1pct_6m | +0.08% | +8.45% | +10.29% |
 | cita_30_6m | +0.35% | +6.91% | +9.68% |
 
@@ -177,6 +186,20 @@ so the deviations in this document compare like with like.
 ---
 
 ## Resolved gaps
+
+### Kursfradrag of fixed-rate loans
+
+boligregner.dk pays out the kurs minus 0.10. The pages of December 2026 show it:
+kursværdi / obligationshovedstol is 95.94 at a kurs of 96.04, and 91.73 at 91.83.
+The comparison page shows the same values as "Gns.kurs".
+
+The engine now does the same for every FIXED realkreditlån. A kontantlån keeps its
+hovedstol, but has more obligationer to redeem. The yield at issue still follows
+from the market kurs. Before, the hovedstol of an obligationslån was 2,000 to
+12,000 kr. too low.
+
+The low hovedstol had hidden a small part of the rente: at ±2% the mean deviation
+of fixed-rate loans is now 0.09%, and was 0.05%.
 
 ### Kontantlån hovedstol and deep-discount bonds (#24)
 

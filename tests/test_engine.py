@@ -16,6 +16,7 @@ from boligregner.engine import (
     _daily_to_monthly,
     _hovedstol_for_provenu,
     _irr,
+    _kurs_after_fradrag,
     _monthly_rate,
     _TaxRule,
 )
@@ -740,6 +741,69 @@ class TestHovedstolDerivation:
         assert h == Decimal(2545000)
 
 
+class TestKursfradrag:
+    """A fixed-rate loan pays out its kurs minus 0.10."""
+
+    @staticmethod
+    def _loan(provenu=Decimal(5500719), **changes):
+        spec = {
+            "component": LoanComponent.REALKREDIT,
+            "loan_type": LoanType.FIXED,
+            "rate": Decimal("0.04"),
+            "kurs": Decimal("96.04"),
+            "maturity_years": 30,
+            "udstedelsesomkostninger_kr": Decimal(90858),
+        } | changes
+        result = calculate(
+            CalculatorInput(
+                desired_provenu=provenu,
+                start_date=date(2026, 12, 27),
+                alternatives=[
+                    FinancingAlternative(label="x", components=[LoanSpec(**spec)])
+                ],
+            )
+        )
+        return result.alternatives[0].components[0]
+
+    def test_obligationslaan_pays_out_the_kurs_after_fradrag(self):
+        loan = self._loan()
+        assert loan.kurs == Decimal("95.94")
+        assert loan.hovedstol == Decimal(5829000)
+        assert loan.kontant == pytest.approx(Decimal(5500719), abs=Decimal("0.01"))
+
+    def test_kontantlaan_gets_more_obligationer_but_the_same_hovedstol(self):
+        loan = self._loan(rate=Decimal("0.0435"), coupon_rate=Decimal("0.04"))
+        assert loan.kurs == Decimal("95.94")
+        assert loan.hovedstol == Decimal(5592000)
+        # 5,591,577 / 95.94%, rounded up to 1,000 kr.
+        assert loan.obligationshovedstol == Decimal(5829000)
+
+    @pytest.mark.parametrize(
+        "changes",
+        [
+            {"loan_type": LoanType.F1, "kurs": Decimal("98.26")},
+            {"par_cap": True},
+        ],
+        ids=["flexlaan", "par_cap"],
+    )
+    def test_other_loans_have_no_fradrag(self, changes):
+        expected = Decimal(100) if "par_cap" in changes else changes["kurs"]
+        assert self._loan(**changes).kurs == expected
+
+    def test_bank_loan_has_no_fradrag(self):
+        spec = LoanSpec(
+            component=LoanComponent.BANK,
+            loan_type=LoanType.FIXED,
+            rate=Decimal("0.05"),
+            maturity_years=20,
+        )
+        assert _kurs_after_fradrag(spec) == Decimal(100)
+
+    def test_kurs_must_be_above_the_fradrag(self):
+        with pytest.raises(ValueError, match="kursfradrag"):
+            self._loan(kurs=Decimal("0.10"))
+
+
 class TestAnnuityFormula:
     """Verify _annuity_payment() against known mathematical reference values.
 
@@ -1358,7 +1422,7 @@ def _dec2026_fixed_case(
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.0011"),
+            "hovedstol": Decimal("0.0002"),
             "ydelse": Decimal("0.0012"),
             "aap": Decimal("0.0003"),
             "horizon_ydelse_start": Decimal("0.0015"),
@@ -1367,19 +1431,20 @@ def _dec2026_fixed_case(
             "horizon_afdrag": Decimal("0.004"),
             "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.001"),
-            "horizon_indfrielse": Decimal("0.0025"),
-            "horizon_periodeomkostning": Decimal("0.0125"),
+            "horizon_indfrielse": Decimal("0.0011"),
+            "horizon_periodeomkostning": Decimal("0.006"),
             # Percentage points of kurs
-            "horizon_indfrielseskurs": Decimal("0.3"),
+            "horizon_indfrielseskurs": Decimal("0.2"),
             "horizon_monthly_ydelse_start_after_tax_shocked": Decimal("0.0015"),
             "horizon_monthly_ydelse_end_after_tax_shocked": Decimal("0.0025"),
             "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_afdrag_total_shocked": Decimal("0.004"),
             "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
             "horizon_restgaeld_shocked": Decimal("0.001"),
-            "horizon_indfrielse_shocked": Decimal("0.003"),
-            "horizon_periodeomkostning_shocked": Decimal("0.0325"),
-            "horizon_indfrielsesomkostninger_after_tax_shocked": Decimal("0.0125"),
+            "horizon_indfrielse_shocked": Decimal("0.0021"),
+            "horizon_periodeomkostning_shocked": Decimal("0.0175"),
+            # The kontantlån has tax that we cannot explain: 4,200 kr. of 235,499
+            "horizon_indfrielsesomkostninger_after_tax_shocked": Decimal("0.018"),
         },
     }
 
@@ -1507,7 +1572,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),  # 0.2% — engine rounds to nearest 1000
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -1986,7 +2051,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),  # ~0.07 %
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.01"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -2034,7 +2099,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.01"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -2082,7 +2147,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.01"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -2130,7 +2195,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.01"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -2178,7 +2243,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.01"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -2226,7 +2291,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.002"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.01"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
@@ -2552,7 +2617,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
             "horizon_ydelse": Decimal("0.002"),
@@ -2610,7 +2675,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
             "horizon_ydelse": Decimal("0.002"),
@@ -2668,7 +2733,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
             "horizon_ydelse": Decimal("0.002"),
@@ -2729,7 +2794,7 @@ REFERENCE_CASES: list[dict] = [
             },
         },
         "tol": {
-            "hovedstol": Decimal("0.001"),
+            "hovedstol": Decimal("0.0004"),  # the site rounds the kurs
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),

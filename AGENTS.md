@@ -34,6 +34,8 @@ All realkredit loans fall into two classes:
 - **Obligationslån** (FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
   `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
 
+For FIXED realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`_kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
+
 Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 ### Loan types

@@ -54,6 +54,9 @@ _DAYS_PER_YEAR = Decimal("365.25")
 # kurtage as a fraction of the kursværdi of the obligationer that are bought.
 _INDFRIELSESGEBYR = Decimal(1000)
 _KURTAGE = Decimal("0.002")
+# The institute pays out the kurs of a fixed-rate loan minus this many points.
+# boligregner.dk uses 0.10: a kurs of 96.04 pays out 95.94.
+_KURSFRADRAG = Decimal("0.10")
 # A smaller restgæld (kr.) is a rounding error of the annuity, not debt.
 _PAID_OFF = Decimal("0.005")
 
@@ -458,6 +461,22 @@ def _is_kontantlaan(spec: LoanSpec) -> bool:
     return spec.loan_type == LoanType.FIXED and spec.coupon_rate is not None
 
 
+def _kurs_after_fradrag(spec: LoanSpec) -> Decimal:
+    """The kurs that the borrower gets when the loan is paid out.
+
+    Only for FIXED realkredit. The rate of the other loan types already includes
+    the kursfradrag, and a bank loan has none.
+    """
+    if spec.loan_type != LoanType.FIXED or spec.component != LoanComponent.REALKREDIT:
+        return spec.kurs
+    kurs = spec.kurs - _KURSFRADRAG
+    if kurs <= _ZERO:
+        raise ValueError(
+            f"Kurs {spec.kurs} must be above the kursfradrag of {_KURSFRADRAG}"
+        )
+    return kurs
+
+
 def _hovedstol_for_provenu(
     desired_provenu: Decimal,
     kurs: Decimal,
@@ -647,9 +666,10 @@ def _compute_component(
     applies it once it knows them all.
     """
     kontantlaan = _is_kontantlaan(spec)
+    kurs = _kurs_after_fradrag(spec)
     hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
         component_provenu,
-        spec.kurs,
+        kurs,
         spec.udstedelsesomkostninger_pct,
         spec.udstedelsesomkostninger_kr,
         kontantlaan=kontantlaan,
@@ -667,7 +687,7 @@ def _compute_component(
         # Obligationslån: kursværdi = unrounded hovedstol × kurs / 100
         # boligregner.dk computes kursværdi from the unrounded hovedstol,
         # not the rounded-to-1000 hovedstol, so kursværdi = provenu + udstedelse exactly.
-        kursvaerdi = raw_hovedstol * spec.kurs / _HUNDRED
+        kursvaerdi = raw_hovedstol * kurs / _HUNDRED
     if (
         spec.udstedelsesomkostninger_kr is not None
         and spec.udstedelsesomkostninger_kr > _ZERO
@@ -709,7 +729,7 @@ def _compute_component(
             if kontantlaan and obligationshovedstol != hovedstol
             else None
         ),
-        kurs=_HUNDRED if par_capped else spec.kurs,
+        kurs=_HUNDRED if par_capped else kurs,
         kursvaerdi=kursvaerdi,
         udstedelsesomkostninger=udstedelse,
         kontant=kontant,
@@ -774,7 +794,9 @@ class _FixedRateRedemption:
             [per_100.hovedstol, *(p.restgaeld for p in per_100.payments)],
             spec.payments_per_year,
         )
-        self._yield = self._bond.yield_at_issue(comp.kurs)
+        # The yield follows from the market kurs, without the kursfradrag
+        market_kurs = _HUNDRED if comp.par_capped else spec.kurs
+        self._yield = self._bond.yield_at_issue(market_kurs)
 
     def payoff(self, restgaeld: Decimal, shock: Decimal) -> _Payoff:
         """The payoff of a loan that still has a restgæld at the horizon."""
