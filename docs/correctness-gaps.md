@@ -116,34 +116,17 @@ documented.
 Previous deviations were +2.82%, +2.30%, and +1.33% respectively.
 Ydelse remains tight (ydelse +0.04%, unchanged).
 
-### Root cause
+### Root cause and fix
 
-The CITA rate path used `reference + margin` with no day-count or
-compounding conversion.  CITA is quoted as a nominal annual rate on an
-ACT/360 day-count basis, but Danish realkredit accrues interest on
-ACT/365 and CITA loans pay quarterly (ppy=4).  Two conversions are
-needed:
+CITA is quoted for a 360-day year, but the loan accrues over 365 days.
+`_annual_rate()` multiplies the reference rate by 360/365, for the horizon,
+the yearly table and ÅOP. The first ydelse keeps the quoted rate, because that
+fits the reference (+0.04%).
 
-1. **Day-count conversion** (ACT/360 → ACT/365):
-   `rate_365 = rate × 360/365`
-2. **Compounding conversion** (annual → quarterly):
-   `quarterly = (1 + rate_365)^(1/ppy) − 1`,  `nominal = quarterly × ppy`
-
-Both steps reduce the effective rate, bringing the engine's horizon
-rente in line with boligregner.dk.
-
-### Fix
-
-Added `_cita_rate_adjustment()` in `engine.py` and applied it only in
-`_rate_path()` (the horizon rate path) for `LoanType.CITA`.
-Since December 2026 ÅOP uses the same rate path (see Gap 1).
-DESTR already had its own day-count conversion (`_daily_to_monthly`);
-CIBOR and fixed-rate loans are unaffected.
-
-### Status
-
-Resolved. All three CITA horizon rente cases now deviate less than 1%.
-CITA ÅOP deviates by −0.04 pp.
+PR #37 also converted from annual to quarterly compounding. That step
+compensated for bidrag on the original hovedstol. With bidrag on the restgæld
+it makes the fit worse, so it is gone: horizon rente now deviates by +0.35% on
+average (−0.44% with the step) and ÅOP by at most 0.02 pp (0.04 pp).
 
 ---
 
@@ -171,19 +154,26 @@ kurs 99.03) overestimates. T-lån overestimates after the Gap 2 fix
 or amount still differs. Not actionable without boligregner.dk's
 undocumented IRR cashflow model.
 
-### 2. Horizon rate-path model (F1/F5)
+### 2. The date of a rate change (RESOLVED, December 2026)
 
-| Cases | Metric | Range | Direction |
-|---|---|---|---|
-| f1_oct family (4 cases) | Horizon rente | −1.00% to −2.21% | under |
-| apr2023_f1 (3 cases) | Horizon rente | +1.67% to +1.86% | over |
-| f5_jan | Horizon rente | +1.02% | over |
+boligregner.dk changes the rate at the refinancing date: "F5 januar" keeps its
+rate until 1 January 2031. The engine changed the rate at the start. It now
+uses `rate_fixed_until`. Largest deviation of horizon rente at −2% and +2%:
 
-The constant-rate-per-adjustment-period assumption doesn't match
-boligregner.dk's treatment of partial first periods or rate-adjustment
-timing. Same date-dependent sign flip as ÅOP. Horizon afdrag
-deviations (±1.39%) are a direct consequence — if rente is off, the
-afdrag/ydelse split moves oppositely.
+| Loan type | Before | Now |
+|---|---|---|
+| F1 (8) | 24.2% | 3.4% |
+| F3 (2) | 41.4% | 1.1% |
+| F5 (1) | 42.1% | 0.5% |
+| T (1) | 4.9% | 1.1% |
+| CITA (2) | 7.5% | 2.4% |
+
+For the April 2023 cases the date, 1 July 2023, is inferred from the values.
+CIBOR and DESTR have no reference cases.
+
+F1 from October 2026 still has 1.6% to 2.5% too little rente at 0%, while F1
+from April 2023 has up to 1.4% too much. The site probably uses another rate
+after the first refinancing. The reference pages do not show it.
 
 ### 3. Afdragsfrihed amplification
 

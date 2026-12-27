@@ -38,10 +38,10 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 ### Loan types
 
 - `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
-- `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. Rate shocks affect amortization rate, redemption at par.
+- `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. A rate shock changes the rate and the payment from the first refinancing (`rate_fixed_until`), redemption at par.
 - `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
-- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. Uses a constant-rate-per-scenario model (same as flexlån for ÅOP). The horizon rate path applies an additional ACT/360→ACT/365 day-count conversion plus quarterly compounding via `_cita_rate_adjustment()` (PR #37); the ÅOP path is intentionally unchanged.
-- `CIBOR` — CIBOR-referencerente: same structure as CITA, being phased out in favor of DESTR.
+- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. `_annual_rate()` converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
+- `CIBOR` — CIBOR-referencerente: same structure as CITA, without the day count, and rate shocks start at the next quarter. Being phased out in favor of DESTR.
 - `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
 
 ### Afdragsfrihed

@@ -9,13 +9,13 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from boligregner import PRESETS, calculate
 from boligregner.engine import (
+    _annual_rate,
     _annuity_payment,
     _compute_component,
     _daily_to_monthly,
     _hovedstol_for_provenu,
     _irr,
     _monthly_rate,
-    _rate_path,
 )
 from boligregner.mcp_server import mcp
 from boligregner.models import (
@@ -483,14 +483,14 @@ class TestTLån:
     def test_payment_is_raised_only_in_the_scenario_that_needs_it(self):
         """12,000 kr./md pays off the loan in 30 years at 3.8%, but not at 5.8%."""
         rate = Decimal("0.038")
-        t_loan = calculate(
-            _make_single_alt(
-                loan_type=LoanType.T, rate=rate, fixed_monthly_ydelse=Decimal(12000)
-            )
-        ).alternatives[0]
-        f1 = calculate(_make_single_alt(loan_type=LoanType.F1, rate=rate)).alternatives[
-            0
-        ]
+        t_input = _make_single_alt(
+            loan_type=LoanType.T, rate=rate, fixed_monthly_ydelse=Decimal(12000)
+        )
+        f1_input = _make_single_alt(loan_type=LoanType.F1, rate=rate)
+        for inp in (t_input, f1_input):
+            inp.alternatives[0].components[0].rate_fixed_until = inp.start_date
+        t_loan = calculate(t_input).alternatives[0]
+        f1 = calculate(f1_input).alternatives[0]
         assert t_loan.components[0].fixed_monthly_ydelse == 12000
         for row, f1_row in zip(t_loan.scenarios, f1.scenarios):
             if row.rate_shock > 0:
@@ -555,48 +555,18 @@ def _make_ref_alt(
 class TestCitaCiborDestr:
     """Tests for CITA/CIBOR/DESTR short-period variable rate loans."""
 
-    def test_cibor_rate_path_structure(self):
-        """_rate_path for CIBOR returns a constant array of length n_months
-        at the expected rate: reference + margin."""
-        spec = LoanSpec(
-            component=LoanComponent.REALKREDIT,
-            loan_type=LoanType.CIBOR,
-            kurs=Decimal(100),
-            maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.0177"),
-            bidragssats=Decimal("0.006"),
-            reference_rate=Decimal("0.0320"),
-            margin=Decimal("0.0025"),
-            payments_per_year=12,
-        )
-        path = _rate_path(spec, Decimal(0), 12)
-        assert len(path) == 12
-        expected = Decimal("0.0320") + Decimal("0.0025")
-        assert all(r == expected for r in path)
-        path_shocked = _rate_path(spec, Decimal("0.02"), 12)
-        assert len(path_shocked) == 12
-        expected_shocked = (Decimal("0.0320") + Decimal("0.02")) + Decimal("0.0025")
-        assert all(r == expected_shocked for r in path_shocked)
-
-    def test_cibor_shock_applies_to_reference_not_margin(self):
-        """Rate at shock=+2% = (reference+0.02) + margin,
-        not (reference+margin+0.02) — shock applies to reference only."""
-        spec = LoanSpec(
-            component=LoanComponent.REALKREDIT,
-            loan_type=LoanType.CIBOR,
-            kurs=Decimal(100),
-            maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.0177"),
-            bidragssats=Decimal("0.006"),
-            reference_rate=Decimal("0.0320"),
-            margin=Decimal("0.0025"),
-        )
-        path = _rate_path(spec, Decimal("0.02"), 6)
-        expected = (Decimal("0.0320") + Decimal("0.02")) + Decimal("0.0025")
-        assert path[0] == expected
-        path_neg = _rate_path(spec, Decimal("-0.02"), 6)
-        expected_neg = (Decimal("0.0320") - Decimal("0.02")) + Decimal("0.0025")
-        assert path_neg[0] == expected_neg
+    @pytest.mark.parametrize(
+        "loan_type, reference_rate",
+        [
+            (LoanType.CIBOR, Decimal("0.0520")),
+            (LoanType.CITA, Decimal("0.0520") * 360 / 365),
+            (LoanType.DESTR, _daily_to_monthly(Decimal("0.0520")) * 12),
+        ],
+    )
+    def test_shock_applies_to_reference_not_margin(self, loan_type, reference_rate):
+        """3.2% + 2% goes through the day count of the reference rate; margin does not."""
+        spec = _make_ref_alt(loan_type=loan_type).alternatives[0].components[0]
+        assert _annual_rate(spec, Decimal("0.02")) == reference_rate + Decimal("0.0025")
 
     def test_cibor_payment_changes_at_reset(self):
         """Monthly payment changes when a shock is applied: the payment at
@@ -631,60 +601,13 @@ class TestCitaCiborDestr:
         assert monthly != simple_monthly
         assert monthly > simple_monthly
 
-    def test_destr_vs_cibor_same_rate_different_compounding(self):
-        """Same reference+margin but DESTR costs slightly more due to
-        daily compounding. The DESTR rate path should give a higher
-        effective monthly rate than CIBOR at the same reference+margin."""
-        ref = Decimal("0.0315")
-        margin = Decimal("0.0025")
-        bidrag = Decimal("0.006")
-        cibor_spec = LoanSpec(
-            component=LoanComponent.REALKREDIT,
-            loan_type=LoanType.CIBOR,
-            kurs=Decimal(100),
-            maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.0177"),
-            bidragssats=bidrag,
-            reference_rate=ref,
-            margin=margin,
+    def test_destr_costs_more_than_cibor_at_the_same_rate(self):
+        """DESTR compounds daily."""
+        cibor, destr = (
+            _make_ref_alt(loan_type=t).alternatives[0].components[0]
+            for t in (LoanType.CIBOR, LoanType.DESTR)
         )
-        destr_spec = LoanSpec(
-            component=LoanComponent.REALKREDIT,
-            loan_type=LoanType.DESTR,
-            kurs=Decimal(100),
-            maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.0177"),
-            bidragssats=bidrag,
-            reference_rate=ref,
-            margin=margin,
-        )
-        cibor_path = _rate_path(cibor_spec, Decimal(0), 12)
-        destr_path = _rate_path(destr_spec, Decimal(0), 12)
-        assert cibor_path[0] != destr_path[0], (
-            f"DESTR rate {destr_path[0]} should differ from CIBOR {cibor_path[0]}"
-        )
-        cibor_rate = ref + margin
-        destr_monthly = _daily_to_monthly(ref)
-        destr_rate = destr_monthly * Decimal(12) + margin
-        assert cibor_path[0] == cibor_rate
-        assert destr_path[0] == destr_rate
-        assert destr_path[0] != cibor_path[0]
-
-    def test_cibor_zero_shock_matches_initial_rate(self):
-        """At 0% shock, the rate path is constant at reference+margin."""
-        spec = LoanSpec(
-            component=LoanComponent.REALKREDIT,
-            loan_type=LoanType.CIBOR,
-            kurs=Decimal(100),
-            maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.0177"),
-            bidragssats=Decimal("0.006"),
-            reference_rate=Decimal("0.0320"),
-            margin=Decimal("0.0025"),
-        )
-        path = _rate_path(spec, Decimal(0), 12)
-        expected = Decimal("0.0320") + Decimal("0.0025")
-        assert all(r == expected for r in path)
+        assert _annual_rate(destr, Decimal(0)) > _annual_rate(cibor, Decimal(0))
 
     def test_reference_rate_required_for_cibor(self):
         """model_validator raises if reference_rate is None for CIBOR."""
@@ -1344,6 +1267,8 @@ def _horizon_row(result, alt_index, shock):
     return next(s for s in alternative.scenarios if s.rate_shock == shock)
 
 
+# "F1 oktober" and the like name the month of the refinancing. For the April 2023
+# cases the date is inferred: 1 July 2023 fits the reference values best.
 REFERENCE_CASES: list[dict] = [
     # ── Oct 2026: 2.5M provenu, pure realkredit ───────────────────
     #
@@ -1366,6 +1291,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2027, 10, 1),
                             rate=Decimal("0.0308"),
                             kurs=Decimal("98.26"),
                             maturity_years=31,
@@ -1407,11 +1333,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.20"),
-            "horizon_afdrag_total_shocked": Decimal("0.10"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.05"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── 4% fixed-rate obligation, 30-yr ───────────────────────────
@@ -1472,11 +1398,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.01"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
             "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_afdrag_total_shocked": Decimal("0.01"),
             "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
-            "horizon_restgaeld_shocked": Decimal("0.01"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── F5 januar, 30-yr flexlån ──────────────────────────────────
@@ -1495,6 +1421,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F5,
+                            rate_fixed_until=date(2031, 1, 1),
                             rate=Decimal("0.0348"),
                             kurs=Decimal("91.30"),
                             maturity_years=Decimal("30.5"),
@@ -1536,12 +1463,12 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.02"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
             # F5 shocked: wider tolerance — rate-reset timing differs.
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.50"),
-            "horizon_afdrag_total_shocked": Decimal("0.30"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.15"),
-            "horizon_restgaeld_shocked": Decimal("0.05"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── Oct 2026: 6.5M provenu, pure realkredit ───────────────────
@@ -1561,6 +1488,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2027, 10, 1),
                             rate=Decimal("0.0308"),
                             kurs=Decimal("98.26"),
                             maturity_years=31,
@@ -1602,11 +1530,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.20"),
-            "horizon_afdrag_total_shocked": Decimal("0.10"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.05"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── 1% deep-discount bond, 30-yr, 6.5M ──────────────────────────
@@ -1655,7 +1583,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.01"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── CITA 30, 6.5M provenu ────────────────────────────────────
@@ -1702,10 +1630,10 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": Decimal("0.001"),  # ~0.1% — engine rounds to nearest 1000
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),
-            "horizon_rente": Decimal("0.05"),  # wider due to unknown margin split
+            "horizon_rente": Decimal("0.03"),  # wider due to unknown margin split
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── April 2023 session ──────────────────────────────────────────
@@ -1725,6 +1653,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0373"),
                             kurs=Decimal("99.03"),
                             maturity_years=Decimal("20.5"),
@@ -1763,14 +1692,14 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),  # ~0.05 pp
-            "horizon_rente": Decimal("0.07"),
-            "horizon_afdrag": Decimal("0.05"),
-            "horizon_ydelse": Decimal("0.05"),
-            "horizon_restgaeld": Decimal("0.05"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.08"),
-            "horizon_afdrag_total_shocked": Decimal("0.15"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.15"),
-            "horizon_restgaeld_shocked": Decimal("0.05"),
+            "horizon_rente": Decimal("0.03"),
+            "horizon_afdrag": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.025"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── F1 flexlån, 25 år ──────────────────────────────────────────
@@ -1789,6 +1718,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0373"),
                             kurs=Decimal("99.03"),
                             maturity_years=Decimal("25.5"),
@@ -1827,14 +1757,14 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": None,
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),
-            "horizon_rente": Decimal("0.07"),
-            "horizon_afdrag": Decimal("0.05"),
-            "horizon_ydelse": Decimal("0.05"),
-            "horizon_restgaeld": Decimal("0.05"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.08"),
-            "horizon_afdrag_total_shocked": Decimal("0.15"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.15"),
-            "horizon_restgaeld_shocked": Decimal("0.05"),
+            "horizon_rente": Decimal("0.03"),
+            "horizon_afdrag": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.025"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── F1 flexlån, 30 år ──────────────────────────────────────────
@@ -1853,6 +1783,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0373"),
                             kurs=Decimal("99.03"),
                             maturity_years=Decimal("30.5"),
@@ -1891,14 +1822,14 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": None,
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),
-            "horizon_rente": Decimal("0.07"),
-            "horizon_afdrag": Decimal("0.05"),
-            "horizon_ydelse": Decimal("0.05"),
-            "horizon_restgaeld": Decimal("0.05"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.08"),
-            "horizon_afdrag_total_shocked": Decimal("0.15"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.15"),
-            "horizon_restgaeld_shocked": Decimal("0.05"),
+            "horizon_rente": Decimal("0.03"),
+            "horizon_afdrag": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.025"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── Fast 5 % obligation, 20 år ──────────────────────────────────
@@ -1946,7 +1877,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── Fast 5 % obligation, 21 år ──────────────────────────────────
@@ -1994,7 +1925,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── Fast 5 % obligation, 22 år ──────────────────────────────────
@@ -2042,7 +1973,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── Fast 5 % obligation, 23 år ──────────────────────────────────
@@ -2090,7 +2021,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── Fast 5 % obligation, 25 år ──────────────────────────────────
@@ -2138,7 +2069,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── Fast 5 % obligation, 30 år ──────────────────────────────────
@@ -2186,7 +2117,7 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
         },
     },
     # ── Samlet F1 T-lån, 21 år ──────────────────────────────────────
@@ -2208,6 +2139,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0372"),
                             kurs=Decimal("99.05"),
                             maturity_years=Decimal("30.5"),
@@ -2247,14 +2179,14 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.001"),  # exact match
             "aap": Decimal("0.0015"),  # ~0.08 pp off (bidrag on declining balance)
-            "horizon_rente": Decimal("0.09"),
-            "horizon_afdrag": Decimal("0.05"),
-            "horizon_ydelse": Decimal("0.05"),
-            "horizon_restgaeld": Decimal("0.05"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.11"),
-            "horizon_afdrag_total_shocked": Decimal("0.15"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.15"),
-            "horizon_restgaeld_shocked": Decimal("0.05"),
+            "horizon_rente": Decimal("0.03"),
+            "horizon_afdrag": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.025"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── Samlet F1 T-lån, 22 år ──────────────────────────────────────
@@ -2273,6 +2205,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0372"),
                             kurs=Decimal("99.05"),
                             maturity_years=Decimal("30.5"),
@@ -2312,6 +2245,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0372"),
                             kurs=Decimal("99.05"),
                             maturity_years=Decimal("30.5"),
@@ -2351,6 +2285,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0371"),
                             kurs=Decimal("99.05"),
                             maturity_years=Decimal("30.5"),
@@ -2390,6 +2325,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0371"),
                             kurs=Decimal("99.05"),
                             maturity_years=Decimal("30.5"),
@@ -2429,6 +2365,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.T,
+                            rate_fixed_until=date(2023, 7, 1),
                             rate=Decimal("0.0371"),
                             kurs=Decimal("99.05"),
                             maturity_years=Decimal("30.5"),
@@ -2504,10 +2441,10 @@ REFERENCE_CASES: list[dict] = [
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
             "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
-            "horizon_restgaeld_shocked": Decimal("0.01"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── fixed_5pct_20yr_afr ──
@@ -2562,10 +2499,10 @@ REFERENCE_CASES: list[dict] = [
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
             "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
-            "horizon_restgaeld_shocked": Decimal("0.01"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── fixed_5pct_30yr_afr ──
@@ -2620,10 +2557,10 @@ REFERENCE_CASES: list[dict] = [
             "aap": Decimal("0.0003"),
             "horizon_rente": Decimal("0.002"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
             "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
-            "horizon_restgaeld_shocked": Decimal("0.01"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── fixed_5pct_premium ──
@@ -2683,11 +2620,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.002"),
-            "horizon_restgaeld": Decimal("0.01"),
+            "horizon_restgaeld": Decimal("0.003"),
             "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_afdrag_total_shocked": Decimal("0.02"),
             "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
-            "horizon_restgaeld_shocked": Decimal("0.01"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── cita_30 ──
@@ -2745,14 +2682,14 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": Decimal("0.001"),
             "ydelse": Decimal("0.02"),
             "aap": Decimal("0.0015"),
-            "horizon_rente": Decimal("0.05"),
+            "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.20"),
-            "horizon_afdrag_total_shocked": Decimal("0.10"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.05"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── cita_30_afr_12m ──
@@ -2806,12 +2743,12 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),
             "aap": Decimal("0.0015"),
-            "horizon_rente": Decimal("0.05"),
+            "horizon_rente": Decimal("0.03"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.20"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.05"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── f1_oct_afr_12m ──
@@ -2830,6 +2767,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2027, 10, 1),
                             rate=Decimal("0.0306"),
                             kurs=Decimal("98.26"),
                             maturity_years=31,
@@ -2865,11 +2803,11 @@ REFERENCE_CASES: list[dict] = [
             "hovedstol": Decimal("0.001"),
             "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.03"),
-            "horizon_ydelse": Decimal("0.03"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.25"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.25"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.025"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── f1_oct_bidrag_0038 ──
@@ -2888,6 +2826,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2027, 10, 1),
                             rate=Decimal("0.0308"),
                             kurs=Decimal("98.26"),
                             maturity_years=31,
@@ -2929,11 +2868,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.25"),
-            "horizon_afdrag_total_shocked": Decimal("0.10"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.05"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── f1_oct_bidrag_0060 ──
@@ -2952,6 +2891,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F1,
+                            rate_fixed_until=date(2027, 10, 1),
                             rate=Decimal("0.0308"),
                             kurs=Decimal("98.26"),
                             maturity_years=31,
@@ -2993,11 +2933,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.25"),
-            "horizon_afdrag_total_shocked": Decimal("0.10"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.05"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── f3_oct_with_afdrag ──
@@ -3016,6 +2956,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F3,
+                            rate_fixed_until=date(2029, 10, 1),
                             rate=Decimal("0.0331"),
                             kurs=Decimal("94.06"),
                             maturity_years=31,
@@ -3057,11 +2998,11 @@ REFERENCE_CASES: list[dict] = [
             "horizon_rente": Decimal("0.02"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.45"),
-            "horizon_afdrag_total_shocked": Decimal("0.20"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.11"),
-            "horizon_restgaeld_shocked": Decimal("0.03"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_afdrag_total_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
     # ── f3_oct_afr ──
@@ -3080,6 +3021,7 @@ REFERENCE_CASES: list[dict] = [
                         LoanSpec(
                             component=LoanComponent.REALKREDIT,
                             loan_type=LoanType.F3,
+                            rate_fixed_until=date(2029, 10, 1),
                             rate=Decimal("0.0329"),
                             kurs=Decimal("93.95"),
                             maturity_years=31,
@@ -3116,10 +3058,10 @@ REFERENCE_CASES: list[dict] = [
             "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
-            "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.40"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.40"),
-            "horizon_restgaeld_shocked": Decimal("0.02"),
+            "horizon_restgaeld": Decimal("0.003"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.04"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.035"),
+            "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
 ]
@@ -3616,11 +3558,10 @@ class TestTaxDeduction:
 
     def test_shock_moves_interest_across_limit(self):
         """2,000,000 kr.: 89,000 kr. per year at 4%, 129,000 kr. at 6%."""
-        result = calculate(
-            self._input(
-                self._loan(), provenu=2_000_000, tax_deduction=TaxDeduction.COUPLE
-            )
-        )
+        loan = self._loan()
+        inp = self._input(loan, provenu=2_000_000, tax_deduction=TaxDeduction.COUPLE)
+        loan.rate_fixed_until = inp.start_date
+        result = calculate(inp)
         unchanged = _horizon_row(result, 0, Decimal(0))
         shocked = _horizon_row(result, 0, Decimal("0.02"))
         assert round(unchanged.rente_and_bidrag_total_after_tax, 6) == 5 * (
@@ -3875,6 +3816,92 @@ def test_bidrag_follows_the_restgaeld():
         assert abs(year.bidrag_before_tax - before * Decimal("0.006")) < Decimal("0.01")
     # Without costs, ÅOP is rate + bidragssats
     assert abs(alt.aap_before_tax - Decimal("0.046")) < Decimal("1e-9")
+
+
+# ─── The date of a rate change ───────────────────────────────────────
+
+
+class TestRateFixedUntil:
+    """A renteændring starts at the first refinancing or fixing after the start."""
+
+    @staticmethod
+    def _calculate(loan_type, until=None, start="2026-10-02", **overrides):
+        loan = {
+            "component": "realkredit",
+            "loan_type": loan_type,
+            "maturity_years": 30,
+            "rate_fixed_until": until,
+        }
+        if loan_type in ("cita", "cibor", "destr"):
+            loan |= {"reference_rate": "0.03", "margin": "0.005"}
+        else:
+            loan |= {"rate": "0.035"}
+        if loan_type == "t":
+            loan |= {"fixed_monthly_ydelse": "12000"}
+        data = {
+            "desired_provenu": 2_500_000,
+            "start_date": start,
+            "alternatives": [{"label": "A", "components": [loan | overrides]}],
+        }
+        return calculate(CalculatorInput.model_validate(data)).alternatives[0]
+
+    @pytest.mark.parametrize(
+        "loan_type, start, until",
+        [
+            ("f1", "2026-10-02", date(2027, 10, 2)),
+            ("f3", "2026-10-02", date(2029, 10, 2)),
+            ("f5", "2028-02-29", date(2033, 3, 1)),
+            ("t", "2026-10-02", date(2027, 10, 2)),
+            ("cita", "2026-10-02", date(2027, 1, 1)),
+            ("cita", "2026-01-01", date(2026, 7, 1)),
+            ("cibor", "2026-02-10", date(2026, 4, 1)),
+            ("cibor", "2026-12-31", date(2027, 1, 1)),
+            ("destr", "2026-10-02", None),
+            ("fixed", "2026-10-02", None),
+        ],
+    )
+    def test_default_date(self, loan_type, start, until):
+        alt = self._calculate(loan_type, start=start)
+        assert alt.components[0].rate_fixed_until == until
+
+    def test_rente_does_not_change_before_the_date(self):
+        """An F5 that is refinanced at the horizon has the same rente at every shock."""
+        low, base, high = self._calculate("f5").scenarios
+        assert (
+            low.rente_and_bidrag_total_after_tax
+            == base.rente_and_bidrag_total_after_tax
+            == high.rente_and_bidrag_total_after_tax
+        )
+        # The payment after the horizon has the new rate
+        assert (
+            low.monthly_ydelse_end_after_tax
+            < base.monthly_ydelse_end_after_tax
+            < high.monthly_ydelse_end_after_tax
+        )
+
+    def test_earlier_date_gives_more_rente_at_a_higher_rate(self):
+        dates = ["2026-10-02", "2028-10-01", "2030-10-01"]
+        rente = [
+            self._calculate("f5", until).scenarios[2].rente_and_bidrag_total_after_tax
+            for until in dates
+        ]
+        assert rente == sorted(rente, reverse=True)
+        assert len(set(rente)) == 3
+
+    def test_tlaan_payment_rises_only_when_it_must(self):
+        """At +2% the 12,000 kr. no longer pay off the debt in 30 years."""
+        low, base, high = self._calculate("t").scenarios
+        assert high.ydelse_total_after_tax > base.ydelse_total_after_tax
+        assert low.restgaeld < base.restgaeld
+
+    @pytest.mark.parametrize("loan_type", ["fixed", "destr"])
+    def test_date_is_rejected_without_a_rate_period(self, loan_type):
+        with pytest.raises(ValueError, match="rate_fixed_until is not for"):
+            self._calculate(loan_type, "2027-01-01")
+
+    def test_date_before_the_start_is_rejected(self):
+        with pytest.raises(ValueError, match="is before start_date"):
+            self._calculate("f1", "2026-10-01")
 
 
 # ─── The end of a loan ───────────────────────────────────────────────

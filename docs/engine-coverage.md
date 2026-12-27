@@ -52,7 +52,8 @@ mortgage system; this document tracks the engine's scope.
 | T loan fixed payment | `LoanSpec.fixed_monthly_ydelse` (kr. per month) | ✅ Implemented |
 | Reference-rate loans (CITA/CIBOR/DESTR) | `reference_rate` + `margin` | ✅ Implemented |
 | DESTR daily compounding | `_daily_to_monthly()` conversion | ✅ Implemented |
-| CITA day-count + compounding (horizon only) | `_cita_rate_adjustment()` — ACT/360→ACT/365 + quarterly compounding | ✅ Implemented (PR #37, horizon path only; ÅOP path intentionally unchanged) |
+| CITA day count | `_annual_rate()` — 360-day to 365-day year | ✅ Implemented |
+| Date of the first refinancing or fixing | `rate_fixed_until` on `LoanSpec`, with a default per loan type | ✅ Implemented |
 | Bond price at redemption | `_bond_price_with_option()` — pull-to-par model | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
 | Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
