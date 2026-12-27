@@ -109,7 +109,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 
 ### Package management
 
-This project uses `uv` with the `uv_build` backend (not hatchling/pip). The `pyproject.toml` has `[tool.uv.build-backend]` with `module-name = "boligregner"` and `module-root = "src"`. Run `make install` to set up the dev environment and pre-commit hooks.
+This project uses `uv` (not pip) with the `hatchling` backend. `hatch-vcs` takes the version from the git tags when the package is installed. To refresh it: `uv sync --extra dev --reinstall-package dk-mortgage-calculator`. Run `make install` to set up the dev environment and pre-commit hooks.
 
 ### Running the server
 
@@ -200,7 +200,7 @@ Rules:
 
 ### Releases
 
-Each merge to `main` makes a release: `release.yml` runs the tests, then semantic-release (`.releaserc.json`) creates a git tag and a GitHub release with notes. Do not create a tag or edit the version by hand: the tag is the version, and `version` in `pyproject.toml` is a placeholder.
+Each merge to `main` makes a release: `release.yml` runs the tests, then semantic-release (`.releaserc.json`) creates a git tag and a GitHub release with notes. Do not create a tag or write a version by hand: the tag is the version. The server reads it from the installed package, see [Package management](#package-management).
 
 | PR title | Version |
 |---|---|

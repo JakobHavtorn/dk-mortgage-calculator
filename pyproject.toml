@@ -1,10 +1,10 @@
 [build-system]
-requires = ["uv_build>=0.4"]
-build-backend = "uv_build"
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
 
 [project]
 name = "dk-mortgage-calculator"
-version = "0.0.0" # a placeholder: the git tags hold the version
+dynamic = ["version"]
 description = "Open-source Danish realkredit mortgage calculator: financing-alternative comparison with 5-year horizon analysis"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -28,9 +28,11 @@ dev = [
 [project.scripts]
 boligregner = "boligregner.http_cli:main"
 
-[tool.uv.build-backend]
-module-name = "boligregner"
-module-root = "src"
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/boligregner"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
