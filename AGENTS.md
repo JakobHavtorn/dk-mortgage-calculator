@@ -24,7 +24,8 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
 - `tests/test_pages.py` — Tests of the rendered pages and `page_facts.py`; `tests/shared.test.mjs` tests `shared.js`
-- `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
+- `tests/test_engine.py` — Engine tests
+- `tests/reference_cases.py` — `REFERENCE_CASES`: inputs and results from boligregner.dk. Data only, for `test_engine.py` and the correctness report
 - `tests/test_presets.py` — Tests of the preset builder
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
 
@@ -149,7 +150,7 @@ uv run python scripts/correctness_report.py
 
 Or: `make report`.
 
-Prints a table comparing engine output to the boligregner.dk reference cases defined in `REFERENCE_CASES` (in `tests/test_engine.py`). Shows absolute and relative deviation per metric. Complements the unit tests, which assert pass/fail within tolerances — the report shows the magnitude of each gap, useful when iterating on correctness.
+Prints a table comparing engine output to the boligregner.dk reference cases defined in `REFERENCE_CASES` (in `tests/reference_cases.py`). Shows absolute and relative deviation per metric. Complements the unit tests, which assert pass/fail within tolerances — the report shows the magnitude of each gap, useful when iterating on correctness.
 
 ## Documentation
 
@@ -168,7 +169,7 @@ making material changes.
 ### When to update docs
 
 - **Add or change a `LoanType` or loan feature**: change the rules in `loan_types.py`, then update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
-- **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/test_engine.py` as `REFERENCE_CASES` dicts.
+- **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/reference_cases.py` as `REFERENCE_CASES` dicts.
 - **Add or change a market data source**: update `market-data-sources.md` and `market-data-plan.md`.
 - **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.
 
