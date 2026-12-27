@@ -35,18 +35,15 @@ from boligregner.models import (
 
 class TestAnnuity:
     def test_zero_rate_straight_line(self):
-        # No interest → equal principal payments
         pay = _annuity_payment(Decimal(360000), Decimal(0), 360)
         assert pay == Decimal(1000)
 
     def test_known_annuity(self):
-        # 1M at 4% annual, 30yr: monthly ≈ 4774.15
         r = _monthly_rate(Decimal("0.04"))
         pay = _annuity_payment(Decimal(1000000), r, 360)
         assert abs(pay - Decimal("4774.15")) < Decimal("0.10")
 
     def test_payment_amortizes_to_zero(self):
-        # 360 payments should bring balance to ~0
         r = _monthly_rate(Decimal("0.04"))
         pay = _annuity_payment(Decimal(1000000), r, 360)
         balance = Decimal(1000000)
@@ -59,12 +56,10 @@ class TestAnnuity:
 
 class TestHovedstol:
     def test_par_price_no_costs(self):
-        # Price 100, no costs: hovedstol == provenu (rounded to 1000s)
         h, _, _ = _hovedstol_for_provenu(Decimal(2500000), Decimal(100), Decimal(0))
         assert h == Decimal(2500000)
 
     def test_discount_obligation(self):
-        # Price 94.52, ~1.71% costs: hovedstol should be ~2.694M for 2.5M provenu
         h, _, _ = _hovedstol_for_provenu(
             Decimal(2500000), Decimal("94.52"), Decimal("0.0171")
         )
@@ -76,8 +71,6 @@ class TestHovedstol:
             _hovedstol_for_provenu(Decimal(2500000), Decimal(100), Decimal("1.5"))
 
     def test_kontantlaan_at_par(self):
-        # Kontantlån (flexlån): derive at par regardless of bond kurs.
-        # provenu=2.500.000, nominal udst.omk=46.844 → hovedstol=2.547.000
         h, oblig, _ = _hovedstol_for_provenu(
             Decimal(2500000),
             Decimal("91.36"),
@@ -86,18 +79,15 @@ class TestHovedstol:
             kontantlaan=True,
         )
         assert h == Decimal(2547000)  # round_up_1000(2.500.000 + 46.844)
-        # obligationshovedstol at kurs 91.36 is larger
         assert oblig > h
         assert abs(oblig - Decimal(2788000)) < Decimal(2000)
 
 
 class TestIRR:
     def test_flat_cashflow(self):
-        # Lend 100, get back 10 for 12 months → monthly IRR ≈ some positive value
         cfs = [Decimal(-100)] + [Decimal(10)] * 12
         r = _irr(cfs)
         assert r > Decimal(0)
-        # Annualized should be reasonable
         assert r * Decimal(12) < Decimal(1)
 
     def test_aap_positive(self):
@@ -139,14 +129,12 @@ class TestCalculatePreset:
         """Alt 3 (4% obligation at price 94.52) should have hovedstol ≈ 2.694M."""
         alt3 = result.alternatives[2]
         assert alt3.label.startswith("30 år 4%")
-        # With price 94.52, hovedstol should be notably higher than provenu
         assert alt3.total_hovedstol > Decimal(2600000)
         assert alt3.total_hovedstol < Decimal(2800000)
 
     def test_alt3_gns_kurs(self, result):
         """Alt 3 weighted kurs should be near 94.52 (realkredit dominates)."""
         alt3 = result.alternatives[2]
-        # Weighted by hovedstol; realkredit is 80% at 94.52, bank 20% at 100
         assert alt3.gns_kurs < Decimal(96)
 
     def test_flexlaan_par_kurs(self, result):
@@ -182,7 +170,7 @@ class TestCalculatePreset:
 
     def test_periodeomkostning_flexlaan_positive(self, result):
         """DESTR & F1 periodeomkostninger should be positive (no price-gain from rate shock)."""
-        for alternative in result.alternatives[:2]:  # Alt 1 (DESTR) & 2 (F1)
+        for alternative in result.alternatives[:2]:
             for row in alternative.scenarios:
                 assert row.periodeomkostning > Decimal(0)
 
@@ -191,7 +179,6 @@ class TestCalculatePreset:
         and thus lowers periodeomkostning vs 0% shock."""
         alt3 = result.alternatives[2]  # 4% obligation
         by_shock = {row.rate_shock: row for row in alt3.scenarios}
-        # +2% shock: bond price falls → cheaper indfrielse → lower periodeomk
         assert by_shock[Decimal("0.02")].indfrielse < by_shock[Decimal(0)].indfrielse
         assert (
             by_shock[Decimal("0.02")].periodeomkostning
@@ -209,9 +196,7 @@ class TestCalculatePreset:
         for i, alternative in enumerate(result.alternatives):
             hovedstol = result.alternatives[i].total_hovedstol
             for row in alternative.scenarios:
-                # T-lån with positive shock: balance may grow beyond hovedstol
                 if row.restgaeld > hovedstol:
-                    # Only acceptable for T-lån under positive shock or IO loans
                     assert row.rate_shock > Decimal(0), (
                         f"Alt {i} restgæld {row.restgaeld} > hovedstol {hovedstol} "
                         f"at shock {row.rate_shock} — should only happen for T-lån"
@@ -221,7 +206,6 @@ class TestCalculatePreset:
         """Indfrielse ≈ restgæld when indfrielseskurs is 100 (flexlån)."""
         alt1 = result.alternatives[0]
         for row in alt1.scenarios:
-            # Flexlån redemption at par → indfrielse ≈ restgaeld
             assert abs(row.indfrielse - row.restgaeld) / row.restgaeld < Decimal("0.05")
 
 
@@ -273,18 +257,15 @@ class TestAfdragsfrihed:
         """5yr interest-only on a 30yr loan → first 5 years have afdrag=0, restgæld = hovedstol."""
         inp = _make_single_alt(interest_only_years=5)
         years = calculate(inp).alternatives[0].years
-        # First 5 years: afdrag = 0
         for year in years[:5]:
             assert year.afdrag == Decimal(0), (
                 f"Year {year.year} should have afdrag=0, got {year.afdrag}"
             )
-        # Restgæld should equal hovedstol during interest-only period
         hovedstol = calculate(inp).alternatives[0].total_hovedstol
         for year in years[:5]:
             assert year.restgaeld == hovedstol, (
                 f"Year {year.year} restgaeld should be {hovedstol}, got {year.restgaeld}"
             )
-        # After interest-only, afdrag > 0
         assert years[5].afdrag > Decimal(0)
 
     @pytest.mark.parametrize("ppy", [4, 12])
@@ -331,7 +312,6 @@ class TestAfdragsfrihed:
     def test_horizon_during_interest_only(self):
         """If horizon=3yr and interest_only=5yr, the horizon shows 0 afdrag, full restgæld."""
         inp = _make_single_alt(interest_only_years=5)
-        # Override horizon to 3 years
         inp = inp.model_copy(update={"horizon_years": 3})
         result = calculate(inp)
         alternative = result.alternatives[0]
@@ -427,7 +407,6 @@ class TestTLån:
         hovedstol = Decimal(2546000)
         bidrag_charge = Decimal("0.006") * hovedstol / Decimal(12)
         ydelse_bs = Decimal(16000) + bidrag_charge
-        # Before-tax ydelse in the summary should be fixed_monthly_ydelse + bidrag
         assert result.alternatives[0].monthly_ydelse_before_tax == ydelse_bs
         alternative = result.alternatives[0]
         for row in alternative.scenarios:
@@ -542,11 +521,9 @@ class TestTLån:
         The exact annuity for 360 months is 4774.153, so 4774.15 needs 361 months.
         Using the exact annuity payment should give exactly 360."""
         r = _monthly_rate(Decimal("0.04"))
-        # Use the exact annuity payment for 360 months
         exact_payment = _annuity_payment(Decimal(1000000), r, 360)
         n = _solve_for_n(Decimal(1000000), r, exact_payment)
         assert n == 360, f"Expected 360 with exact payment, got {n}"
-        # With a slightly lower payment, n should be 361
         n2 = _solve_for_n(Decimal(1000000), r, Decimal("4774.15"))
         assert n2 == 361, f"Expected 361 with lower payment, got {n2}"
 
@@ -654,7 +631,6 @@ class TestCitaCiborDestr:
         result = calculate(inp)
         alternative = result.alternatives[0]
         by_shock = {row.rate_shock: row for row in alternative.scenarios}
-        # At +2% shock, monthly_ydelse_end_after_tax should be higher than at 0%
         assert (
             by_shock[Decimal("0.02")].monthly_ydelse_end_after_tax
             > by_shock[Decimal(0)].monthly_ydelse_end_after_tax
@@ -662,7 +638,6 @@ class TestCitaCiborDestr:
             f"+2% monthly_ydelse_end_after_tax {by_shock[Decimal('0.02')].monthly_ydelse_end_after_tax} should be > "
             f"0% {by_shock[Decimal(0)].monthly_ydelse_end_after_tax}"
         )
-        # At -2% shock, monthly_ydelse_end_after_tax should be lower than at 0%
         assert (
             by_shock[Decimal("-0.02")].monthly_ydelse_end_after_tax
             < by_shock[Decimal(0)].monthly_ydelse_end_after_tax
@@ -676,15 +651,10 @@ class TestCitaCiborDestr:
         simple monthly rate."""
         annual = Decimal("0.0340")
         monthly = _daily_to_monthly(annual)
-        # (1 + 0.034/360)^30 - 1
         expected = (Decimal(1) + annual / Decimal(360)) ** 30 - Decimal(1)
         assert monthly == expected
-        # The daily-compounded monthly rate should be slightly different
-        # from the simple monthly rate (annual/12)
         simple_monthly = annual / Decimal(12)
         assert monthly != simple_monthly
-        # Daily compounding should give a slightly higher effective monthly rate
-        # than simple division (compounding effect)
         assert monthly > simple_monthly
 
     def test_destr_vs_cibor_same_rate_different_compounding(self):
@@ -778,7 +748,6 @@ class TestCitaCiborDestr:
         eff_rate = Decimal("0.0320") + Decimal("0.0025") + Decimal("0.006")
         # ÅOP should be above the effective rate (issue costs push it up)
         assert aap > eff_rate, f"ÅOP {aap} should be > effective rate {eff_rate}"
-        # But not absurdly high
         assert aap < eff_rate + Decimal("0.01"), (
             f"ÅOP {aap} should be < {eff_rate + Decimal('0.01')}"
         )
@@ -789,13 +758,9 @@ class TestCitaCiborDestr:
         years. The schedule should still amortize to near-zero."""
         inp = _make_ref_alt(loan_type=LoanType.CIBOR)
         years = calculate(inp).alternatives[0].years
-        # Should have 30 years
         assert len(years) == 30
-        # Year 1 ydelse should be positive
         assert years[0].ydelse_before_tax > Decimal(0)
-        # Restgæld should decrease over time
         assert years[1].restgaeld < years[0].restgaeld
-        # Final year should have near-zero restgæld
         assert years[-1].restgaeld < Decimal(1000), (
             f"Final restgæld {years[-1].restgaeld} should be near zero"
         )
@@ -971,12 +936,9 @@ class TestAapFixedRate:
         provenu = Decimal(1965428)
         result = _compute_component(spec, provenu, tax_rate)
 
-        # _aap returns nominal annual (monthly_irr * 12).
-        # Convert to effective annual: (1 + aap/12)^12 - 1
         aap_nominal = result.aap_before_tax
         effective_annual = (Decimal(1) + aap_nominal / Decimal(12)) ** 12 - Decimal(1)
 
-        # Reference: ÅOP 5.57%
         ref = Decimal("0.0557")
         tol = Decimal("0.0005")
         assert abs(effective_annual - ref) < tol, (
@@ -1001,7 +963,7 @@ class TestAapFixedRate:
         provenu = Decimal(1965428)
         result = _compute_component(spec, provenu, tax_rate)
 
-        eff_rate = spec.rate + spec.bidragssats  # 0.04 + 0.0070 = 0.047
+        eff_rate = spec.rate + spec.bidragssats
         assert result.aap_before_tax > eff_rate, (
             f"ÅOP {result.aap_before_tax} should be > effective rate {eff_rate}"
         )
@@ -1021,7 +983,7 @@ class TestAapFixedRate:
         provenu = Decimal(2000000)
         result = _compute_component(spec, provenu, tax_rate)
 
-        eff_rate = spec.rate + spec.bidragssats  # 0.047
+        eff_rate = spec.rate + spec.bidragssats
         assert abs(result.aap_before_tax - eff_rate) < Decimal("0.001"), (
             f"ÅOP {result.aap_before_tax} should ≈ effective rate {eff_rate} "
             "for a par loan with no issue costs"
@@ -1032,26 +994,24 @@ class TestAapFixedRate:
         tax_rate = Decimal("0.336")
         provenu = Decimal(1965428)
 
-        # Low issue costs
         spec_low = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
             kurs=Decimal("93.76"),
             maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.01"),  # 1% — low
+            udstedelsesomkostninger_pct=Decimal("0.01"),
             bidragssats=Decimal("0.0070"),
         )
         result_low = _compute_component(spec_low, provenu, tax_rate)
 
-        # High issue costs
         spec_high = LoanSpec(
             component=LoanComponent.REALKREDIT,
             loan_type=LoanType.FIXED,
             rate=Decimal("0.04"),
             kurs=Decimal("93.76"),
             maturity_years=30,
-            udstedelsesomkostninger_pct=Decimal("0.03"),  # 3% — high
+            udstedelsesomkostninger_pct=Decimal("0.03"),
             bidragssats=Decimal("0.0070"),
         )
         result_high = _compute_component(spec_high, provenu, tax_rate)
@@ -1429,8 +1389,6 @@ REFERENCE_CASES: list[dict] = [
     # Bidrag is tax-deductible for all loan types.
     # rente_and_bidrag_total_after_tax = (interest + bidrag) × (1 − tax_rate). The site appears to
     # use this flat rate without the yearly limit, so every case asks for FLAT.
-    #
-    # Append one dict to REFERENCE_CASES to add a case.
     # ── F1 oktober, 31-yr flexlån ──────────────────────────────────
     {
         "id": "f1_oct",
@@ -1796,9 +1754,6 @@ REFERENCE_CASES: list[dict] = [
         },
     },
     # ── April 2023 session ──────────────────────────────────────────
-    #
-    # Tolerances wider: PDF løbetid includes months (engine uses integer
-    # years), and rounding granularity differs.
     # ── F1 flexlån, 20 år ──────────────────────────────────────────
     {
         "id": "apr2023_f1_20",
@@ -1852,7 +1807,7 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": None,  # exact
-            "ydelse": Decimal("0.02"),  # ~1.4 % off (løbetid rounding)
+            "ydelse": Decimal("0.02"),
             "aap": Decimal("0.01"),  # ~0.05 pp
             "horizon_rente": Decimal("0.07"),
             "horizon_afdrag": Decimal("0.05"),
@@ -2558,9 +2513,6 @@ REFERENCE_CASES: list[dict] = [
         },
     },
     # ── fixed_5pct_15yr_afr ──
-    #
-    # IO cases: ydelse and afdrag omitted because the engine amortizes
-    # issue costs into IO-period payments, unlike boligregner.dk.
     {
         "id": "fixed_5pct_15yr_afr",
         "input": CalculatorInput(
