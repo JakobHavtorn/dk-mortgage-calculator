@@ -13,6 +13,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `loan_types.py` — `LoanType`, and `LOAN_RULES`: the fields, the rate rule, the default date of the first rate change and the longest term of each type
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
+- `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
 - `kurs.py` — The kurs of a callable fixed-rate obligation after a renteændring. The only place with a price model
 - `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
@@ -20,6 +21,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
 - `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
+- `tests/test_presets.py` — Tests of the preset builder
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
 
 ## Loan types and features

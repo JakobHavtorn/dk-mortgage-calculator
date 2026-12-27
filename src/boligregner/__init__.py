@@ -1,6 +1,6 @@
 """dk-mortgage-calculator — open-source Danish realkredit mortgage calculator."""
 
-from .engine import PRESETS, calculate
+from .engine import calculate
 from .models import (
     CalculatorInput,
     CalculatorResult,
@@ -10,8 +10,10 @@ from .models import (
     LoanType,
     TaxDeduction,
 )
+from .presets import PRESETS
 
 __all__ = [
+    "PRESETS",
     "calculate",
     "CalculatorInput",
     "CalculatorResult",

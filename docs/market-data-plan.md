@@ -7,13 +7,13 @@ last_updated: 2026-12-27
 # Implementation Plan: Live Market Data Integration
 
 **Not yet implemented.** `src/boligregner/market_data.py` does not exist yet.
-The hardcoded values described here are in `engine.py` PRESETS. The file
+The hardcoded values described here are in `presets.py` (`DEFAULT_TERMS`). The file
 `http_server.py` (referred to as `server.py` in earlier drafts — it was renamed in PR #3)
 would host the new endpoints.
 
 ## Overview
 
-Replace hardcoded values in `engine.py` PRESETS with live-sourced market data. Add a data layer
+Replace hardcoded values in `presets.py` with live-sourced market data. Add a data layer
 (fetchers + cache), new API endpoints, and MCP tools. The engine's `calculate()` interface stays
 unchanged — the data layer populates `LoanSpec` fields before calculate is called.
 
@@ -50,7 +50,12 @@ classDiagram
 
     class engine_py {
         +calculate CalculatorResult
+    }
+
+    class presets_py {
         +PRESETS dict
+        +DEFAULT_TERMS dict
+        +build_default_preset(terms) CalculatorInput
     }
 
     class MarketRates {
@@ -69,9 +74,9 @@ classDiagram
 
     http_server_py --> market_data_py : endpoints call public accessors
     mcp_server_py --> market_data_py : get_market_rates tool
-    market_data_py --> engine_py : build_preset_from_market produces CalculatorInput
+    market_data_py --> presets_py : build_default_preset with market terms
     market_data_py ..> MarketRates : reads/writes
-    market_data_py ..> CalculatorInput : produces
+    presets_py ..> CalculatorInput : produces
     engine_py ..> CalculatorInput : consumes
 ```
 
@@ -353,27 +358,27 @@ def get_market_rates() -> dict[str, Any]:
 
 ### `engine.py` — unchanged
 
-engine.py is the single source of truth for mortgage math. It stays untouched. PRESETS remain
-as hardcoded fallback defaults — they preserve backward compatibility and let the calculator
-work offline.
+engine.py is the single source of truth for mortgage math. It stays untouched. The
+`DEFAULT_TERMS` in `presets.py` remain the fallback for terms without a source — they preserve
+backward compatibility and let the calculator work offline.
 
-### `market_data.py` — adapter to engine
+### `market_data.py` — adapter to presets
 
-`build_preset_from_market()` lives in `market_data.py`, not `engine.py`. This is a thin adapter
-that reads `MarketRates` and produces a `CalculatorInput` — the engine stays deep (no
-dependency on market data).
+`build_preset_from_market()` lives in `market_data.py`. It makes one `LoanTerms` per loan
+type from `MarketRates` and passes them to `build_default_preset()` in `presets.py`, which
+also builds the fixed preset and validates the input. It does not change a validated loan.
+The engine and `presets.py` do not depend on market data. A term without a source keeps its
+value from `DEFAULT_TERMS`: `dataclasses.replace(DEFAULT_TERMS[loan_type], ...)`.
 
 ```python
 def build_preset_from_market(
     rates: MarketRates,
-    preset_name: str = "default",
     institute: Institute = Institute.NYKREDIT,
     ltv_band: LTVBand = LTVBand.ZERO_TO_40,
 ) -> CalculatorInput:
     """Build a CalculatorInput using live market data instead of hardcoded values.
-    Preserves preset structure (same alternatives, same bank share, same maturity).
-    Replaces: rates, bidragssatser, bond prices, bank rate.
-    Lives in market_data.py (adapter), not engine.py (deep module)."""
+    Preserves preset structure (same alternatives, same maturity).
+    Replaces: rates, bidragssatser, bond prices."""
 ```
 
 ### `models.py` — unchanged
@@ -465,7 +470,7 @@ uv run python -c "from boligregner.market_data import get_market_rates; print(ge
 
 ### Existing tests stay unchanged
 
-All existing engine tests pass unchanged — they use hardcoded PRESETS, not market data.
+All existing engine tests pass unchanged — they use the fixed `PRESETS`, not market data.
 The `build_preset_from_market()` function is opt-in.
 
 ## Implementation order
@@ -476,7 +481,7 @@ The `build_preset_from_market()` function is opt-in.
 3. **`market_data.py`**: Per-source cache + public accessors (`get_market_rates()`,
    `get_nominal_rate()`, `get_reference_rate()`, `get_bidragssatser()`,
    `get_bond_prices()`) + `lookup_bidragssats()`.
-4. **`market_data.py`**: `build_preset_from_market()` (adapter, not in engine.py).
+4. **`market_data.py`**: `build_preset_from_market()` (adapter to `build_default_preset()`).
 5. **`http_server.py`**: Add 5 new sync endpoints (per-loan-type rates, bidragssatser, bond-prices, reference-rates, refresh).
 6. **`mcp_server.py`**: Add `get_market_rates` sync tool.
 7. **`tests/test_market_data.py`**: Parser tests with fixtures.
@@ -487,8 +492,8 @@ The `build_preset_from_market()` function is opt-in.
 | Risk | Mitigation |
 |---|---|
 | Source HTML structure changes | Parse defensively; log parse failures; fall back to cache |
-| Source goes offline | Last-good cache; hardcoded PRESETS remain as fallback |
+| Source goes offline | Last-good cache; `DEFAULT_TERMS` remain as fallback |
 | Cloudflare blocks (Jyske) | Use `urllib` with browser User-Agent; documented workaround |
 | Finans Danmark XLSX URL changes weekly | Scrape the page to discover the link each time |
 | CIBOR transition (no end date) | DESTR is the replacement; CIBOR fetcher may need removal |
-| F5 negative rate (-0.10% from Oct 2021 auction) | `LoanSpec.rate` validator rejects `rate < 0`. `build_preset_from_market` must clamp negative rates to 0 before passing to `LoanSpec`, or skip the alternative. The engine does NOT handle negative `rate` values. |
+| F5 negative rate (-0.10% from Oct 2021 auction) | `LoanSpec.rate` validator rejects `rate < 0`. `build_preset_from_market` must clamp negative rates to 0 in `LoanTerms`, or skip the alternative. The engine does NOT handle negative `rate` values. |

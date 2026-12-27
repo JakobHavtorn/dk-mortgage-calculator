@@ -22,8 +22,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool
 from pydantic import ConfigDict
 
-from .engine import PRESETS, calculate
+from .engine import calculate
 from .models import CalculatorInput, FinancingAlternative, TaxDeduction
+from .presets import PRESETS
 
 # ─── Tools ───────────────────────────────────────────────────────────
 
