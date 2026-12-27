@@ -119,7 +119,7 @@ Ydelse remains tight (ydelse +0.04%, unchanged).
 ### Root cause and fix
 
 CITA is quoted for a 360-day year, but the loan accrues over 365 days.
-`_annual_rate()` multiplies the reference rate by 360/365, for the horizon,
+The rule for CITA in `loan_types.py` multiplies the reference rate by 360/365, for the horizon,
 the yearly table and ÅOP. The first ydelse keeps the quoted rate, because that
 fits the reference (+0.04%).
 

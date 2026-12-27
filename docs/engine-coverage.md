@@ -51,8 +51,8 @@ mortgage system; this document tracks the engine's scope.
 | Deep-discount bonds | `LoanSpec.coupon_rate` on FIXED | ✅ Implemented |
 | T loan fixed payment | `LoanSpec.fixed_monthly_ydelse` (kr. per month) | ✅ Implemented |
 | Reference-rate loans (CITA/CIBOR/DESTR) | `reference_rate` + `margin` | ✅ Implemented |
-| DESTR daily compounding | `_daily_to_monthly()` conversion | ✅ Implemented |
-| CITA day count | `_annual_rate()` — 360-day to 365-day year | ✅ Implemented |
+| DESTR daily compounding | `_daily_to_monthly()` in `loan_types.py` | ✅ Implemented |
+| CITA day count | `_actual_360_to_365()` in `loan_types.py` | ✅ Implemented |
 | Date of the first refinancing or fixing | `rate_fixed_until` on `LoanSpec`, with a default per loan type | ✅ Implemented |
 | Kurs of a fixed-rate loan at the horizon | `CallableBond` in `kurs.py` — callable at kurs 100, one model for every renteændring | ✅ Implemented |
 | Redemption of a fixed-rate kontantlån | `_FixedRateRedemption` — obligationsrestgæld × kurs | ✅ Implemented |
@@ -102,7 +102,7 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 
 | Guide concept | Notes |
 |---|---|
-| **F10** (10-year variable) | Not in `LoanType` enum. Add as `F10 = "f10"` — same amortization as F1/F3/F5, just a different adjustment interval. |
+| **F10** (10-year variable) | Not in `LoanType`. In `loan_types.py`, add `F10 = "f10"` to `LoanType` and `LoanType.F10: LoanRules(years_at_one_rate=10)` to `LOAN_RULES`. Then add the type to the form. |
 | **Guarantee loans** (garantilån) | Variable rate with a rate cap. Would need a new `LoanType` and cap logic in the rate path. |
 | **Priority loans** (prioritetslån) | Bank loans with mortgage-grade security. Would need a new `LoanType` and LTV integration. |
 | **Kursskæring** (rate-cut fee) | Fee applied at each refinancing of variable-rate loans. No field or logic in the engine. The guide describes it as a domain concept. |

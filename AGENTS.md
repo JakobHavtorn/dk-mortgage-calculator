@@ -10,6 +10,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 
 **Deep module design.** The engine (`engine.py`) is the single source of truth: `calculate(CalculatorInput) -> CalculatorResult`. Each alternative in the result has its loans, its horizon scenarios and its yearly table. Everything else is a thin adapter:
 
+- `loan_types.py` — `LoanType`, and `LOAN_RULES`: the fields, the rate rule, the default date of the first rate change and the longest term of each type
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
 - `kurs.py` — The kurs of a callable fixed-rate obligation after a renteændring. The only place with a price model
@@ -38,10 +39,12 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 ### Loan types
 
+`LOAN_RULES` in `loan_types.py` holds the rules of each type. To add a type, add it to `LoanType` and `LOAN_RULES`. Do not compare `loan_type` in `models.py` or `engine.py`: read `spec.rules`.
+
 - `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect the redemption price, not amortization. `_FixedRateRedemption` in `engine.py` redeems it through its obligationsrestgæld × the kurs from `kurs.py`, plus omkostninger, and for a kontantlån plus tax on the kursgevinst.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. A rate shock changes the rate and the payment from the first refinancing (`rate_fixed_until`), redemption at par.
-- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
-- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. `_annual_rate()` converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
+- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_amortize()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
+- `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. Its rule converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.
 - `CIBOR` — CIBOR-referencerente: same structure as CITA, without the day count, and rate shocks start at the next quarter. Being phased out in favor of DESTR.
 - `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
 
@@ -58,7 +61,7 @@ All monetary values in the engine are `Decimal`. Never use `float` for money. Ev
 Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
 
 ### Strict input
-`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
+`CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. `LoanSpec` has the fields of all loan types; `LOAN_RULES` says which of them a type needs and allows. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
@@ -147,7 +150,7 @@ making material changes.
 
 ### When to update docs
 
-- **Add or change a `LoanType` or loan feature**: update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
+- **Add or change a `LoanType` or loan feature**: change the rules in `loan_types.py`, then update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
 - **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/test_engine.py` as `REFERENCE_CASES` dicts.
 - **Add or change a market data source**: update `market-data-sources.md` and `market-data-plan.md`.
 - **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.
