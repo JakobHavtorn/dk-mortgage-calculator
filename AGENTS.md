@@ -51,7 +51,7 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 ## Key constraints
 
 ### Monetary values
-All monetary values in the engine are `Decimal`. Never use `float` for money. Every rente, bidrag, afdrag and restgæld after the first ydelse comes from one `_Schedule` per loan and rate change; do not amortize a loan anywhere else. ÅOP still has its own cash flow in `_aap()`.
+All monetary values in the engine are `Decimal`. Never use `float` for money. Every rente, bidrag, afdrag and restgæld after the first ydelse comes from one `_Schedule` per loan and rate change; do not amortize a loan anywhere else. Bidrag follows the restgæld, also in ÅOP.
 
 ### Names
 Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).

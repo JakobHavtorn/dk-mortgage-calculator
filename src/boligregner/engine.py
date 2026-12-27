@@ -252,8 +252,7 @@ def _rate_path(
 ) -> list[Decimal]:
     """Return a per-period annual rate array for n_months.
 
-    Bidragssats is excluded from these rates (charged separately as a fixed
-    amount on the original hovedstol).
+    Bidragssats is not in these rates; _Schedule adds bidrag to each payment.
     """
 
     if spec.loan_type not in REFERENCE_RATE_TYPES:
@@ -274,23 +273,6 @@ def _rate_path(
         rate = _cita_rate_adjustment(shocked_ref, ppy) + margin
     else:
         rate = shocked_ref + margin
-    return [rate] * n_months
-
-
-def _rate_path_compounded(
-    spec: LoanSpec, n_months: int, ppy: int = 12
-) -> list[Decimal]:
-    """Rate path including bidragssats (for ÅOP computation)."""
-    eff = _effective_rate(spec)
-    if spec.loan_type not in REFERENCE_RATE_TYPES:
-        return [eff] * n_months
-    ref = spec.reference_rate  # type: ignore[union-attr]
-    margin = spec.margin  # type: ignore[union-attr]
-    if spec.loan_type == LoanType.DESTR:
-        monthly_equiv = _daily_to_monthly(ref)
-        rate = monthly_equiv * _TWELVE + margin + spec.bidragssats
-    else:
-        rate = ref + margin + spec.bidragssats
     return [rate] * n_months
 
 
@@ -401,7 +383,7 @@ class _Termin(NamedTuple):
 class _Schedule:
     """Every payment on one loan, up to and including the one that pays it off.
 
-    The horizon and the yearly table both read from it, so a loan has ended when
+    ÅOP, the horizon and the yearly table read from it, so a loan has ended when
     its payments have: no rente, bidrag, ydelse or restgæld remains.
     """
 
@@ -415,7 +397,7 @@ class _Schedule:
         ppy = spec.payments_per_year
         n = _periods(spec)
         path = _rate_path(spec, shock, n, ppy)
-        bidrag = spec.bidragssats * hovedstol / Decimal(ppy)
+        bidragssats = _periodic_rate(spec.bidragssats, ppy)
         # The loan starts at today's rate, so its payment there is the lowest one.
         payment = _fixed_payment(spec, hovedstol, [spec.nominal_rate, path[0]])
         periods = _amortize(
@@ -430,7 +412,8 @@ class _Schedule:
             hovedstol,
             ppy,
             [
-                _Termin(rente, bidrag, afdrag, restgaeld)
+                # Bidrag, like rente, is on the restgæld before the payment
+                _Termin(rente, bidragssats * (restgaeld + afdrag), afdrag, restgaeld)
                 for rente, afdrag, restgaeld in periods
             ],
         )
@@ -553,7 +536,7 @@ def _qceil(x: Decimal) -> Decimal:
 
 
 def _irr(
-    cashflows: list[Decimal], guess: Decimal = Decimal("0.05"), max_iterations: int = 30
+    cashflows: list[Decimal], guess: Decimal = Decimal("0.01"), max_iterations: int = 30
 ) -> Decimal:
     """Internal rate of return via Newton's method on the NPV polynomial.
 
@@ -578,75 +561,15 @@ def _irr(
     return r
 
 
-def _aap(
-    hovedstol: Decimal,
-    rate_path: list[Decimal],
-    n_months: int,
-    net_disbursement: Decimal,
-    interest_only_months: int = 0,
-    payment: Decimal | None = None,
-    ppy: int = 12,
-    bidragssats: Decimal = _ZERO,
-) -> Decimal:
+def _aap(kontant: Decimal, schedule: _Schedule) -> Decimal:
     """ÅOP (årlige omkostninger i procent) before tax.
 
-    Build a periodic cash-flow stream: +net_disbursement at t=0,
-    −payment each period.  IRR gives the periodic rate r; the result is the
-    effective annual rate (1 + r)^ppy − 1, as on boligregner.dk.
-    net_disbursement is the actual cash received (kursværdi − omkostninger),
-    which for a discount obligation is less than hovedstol.
-
-    rate_path: per-period nominal annual rates.
-    interest_only_months: if > 0, the first N payments are interest-only.
-    payment: if provided (T-lån), use this fixed payment after the
-        interest-only periods.
-    ppy: payments per year (12 monthly, 4 quarterly).
-    bidragssats: annual bidrag fee. For T-lån (payment mode), bidrag is
-        charged on the declining post-payment balance. For other loan types,
-        bidrag is charged as a flat amount on the original hovedstol.
+    The borrower receives kontant (kursværdi − omkostninger) and pays every
+    payment of the schedule. The IRR gives the periodic rate r; the result is
+    the effective annual rate (1 + r)^ppy − 1, as on boligregner.dk.
     """
-    r0 = _periodic_rate(rate_path[0], ppy) if rate_path else _ZERO
-    cfs: list[Decimal] = [net_disbursement]
-
-    if payment is not None:
-        # T-lån: amortize to get declining balance, then
-        # charge bidrag on the outstanding balance each period.
-        # Use the plain amortization rate (rate_path[0] minus bidragssats)
-        # for balance tracking — bidrag is an admin fee, not interest,
-        # so it should not slow amortization in the balance model.
-        amort_rate = rate_path[0] - bidragssats if rate_path else _ZERO
-        amort_path = [amort_rate] * n_months
-        periodic_flows = list(
-            _amortize(
-                hovedstol,
-                amort_path,
-                n_months,
-                interest_only_months=interest_only_months,
-                payment=payment,
-                ppy=ppy,
-            )
-        )
-        for i, (interest, _, post_balance) in enumerate(periodic_flows):
-            paid = interest if i < interest_only_months else payment
-            cfs.append(-(paid + bidragssats * post_balance / Decimal(ppy)))
-    else:
-        bidrag_charge = (
-            bidragssats * hovedstol / Decimal(ppy) if bidragssats > _ZERO else _ZERO
-        )
-        periodic_flows = list(
-            _amortize(
-                hovedstol,
-                rate_path,
-                n_months,
-                interest_only_months=interest_only_months,
-                ppy=ppy,
-            )
-        )
-        for interest, principal, _ in periodic_flows:
-            cfs.append(-(interest + principal + bidrag_charge))
-
-    periodic_irr = _irr(cfs, guess=r0)
-    return (_ONE + periodic_irr) ** ppy - _ONE
+    periodic_irr = _irr([kontant, *(-p.ydelse for p in schedule.payments)])
+    return (_ONE + periodic_irr) ** schedule.payments_per_year - _ONE
 
 
 # ─── Tax deduction (rentefradrag) ────────────────────────────────────
@@ -752,49 +675,14 @@ def _compute_component(
     n = _periods(spec)
     io_months = spec.interest_only_years * ppy
 
-    aap_rate_path = _rate_path_compounded(spec, n, ppy)
-
-    actual_maturity_years: Decimal | None = None
-    payment_with_afdrag: Decimal | None = None
+    schedule = _Schedule.of(spec, hovedstol, _ZERO)
 
     fixed_payment = _fixed_payment(spec, hovedstol, [annuity_rate])
-    if fixed_payment is not None:
-        payment = fixed_payment
-        if io_months > 0:
-            payment = hovedstol * r
-            payment_with_afdrag = fixed_payment
-        schedule = _Schedule.of(spec, hovedstol, _ZERO)
-        actual_maturity_years = schedule.maturity_years
-        aap = _aap(
-            hovedstol,
-            aap_rate_path,
-            len(schedule.payments),
-            kontant,
-            interest_only_months=io_months,
-            payment=fixed_payment,
-            ppy=ppy,
-            bidragssats=spec.bidragssats,
-        )
-    elif io_months > 0:
+    payment = fixed_payment or _annuity_payment(hovedstol, r, n - io_months)
+    payment_with_afdrag: Decimal | None = None
+    if io_months > 0:
+        payment_with_afdrag = payment
         payment = hovedstol * r
-        payment_with_afdrag = _annuity_payment(hovedstol, r, n - io_months)
-        aap = _aap(
-            hovedstol,
-            aap_rate_path,
-            n,
-            kontant,
-            interest_only_months=io_months,
-            ppy=ppy,
-        )
-    else:
-        payment = _annuity_payment(hovedstol, r, n)
-        aap = _aap(
-            hovedstol,
-            aap_rate_path,
-            n,
-            kontant,
-            ppy=ppy,
-        )
     terminsydelse = payment + bidrag_charge
     ydelse_bs = _per_month(terminsydelse, ppy)
     ydelse_es = ydelse_bs - _first_deductible(spec, hovedstol) * tax_rate
@@ -821,12 +709,14 @@ def _compute_component(
             if payment_with_afdrag is not None
             else None
         ),
-        aap_before_tax=aap,
+        aap_before_tax=_aap(kontant, schedule),
         interest_only_years=spec.interest_only_years,
         fixed_monthly_ydelse=(
             _per_month(fixed_payment, ppy) if fixed_payment is not None else None
         ),
-        actual_maturity_years=actual_maturity_years,
+        actual_maturity_years=(
+            schedule.maturity_years if fixed_payment is not None else None
+        ),
         par_capped=par_capped,
     )
 

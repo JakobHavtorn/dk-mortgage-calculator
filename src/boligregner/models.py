@@ -8,7 +8,8 @@ Period of a ydelse: fixed_monthly_ydelse and monthly_ydelse_* are kr./md,
 whatever the loan's payments_per_year, so loans can be added and compared.
 terminsydelse is what the borrower pays each time. A loan that pays 30,000 kr.
 each quarter has terminsydelse 30,000 and a monthly ydelse of 10,000. Both are the
-first payment, so a loan with afdragsfrihed has a ydelse without afdrag. Fields
+first payment, so a loan with afdragsfrihed has a ydelse without afdrag, and later
+payments are a little lower because bidrag falls with the restgæld. Fields
 with _total cover the horizon period, and an AmortizationYear covers one year.
 """
 
@@ -157,7 +158,7 @@ class LoanSpec(_StrictInput):
     )
     bidragssats: Decimal = Field(
         default=Decimal(0),
-        description="Annual administration fee (bidrag) as a fraction of hovedstol, "
+        description="Annual administration fee (bidrag) as a fraction of the restgæld, "
         "e.g. 0.0055 = 0.55%/year. Part of the ydelse and of ÅOP.",
     )
     interest_only_years: int = Field(

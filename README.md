@@ -156,7 +156,7 @@ uv run pytest tests/ -v
 - **Hovedstol**: The gross loan principal. For discount obligations, this is higher than the provenu because the bond trades below par.
 - **Kursværdi**: Hovedstol × kurs/100 — the market value of the loan.
 - **Udstedelsesomkostninger**: Issue costs as a fraction of hovedstol.
-- **Bidragssats**: Annual administration fee added to the coupon rate for payment calculation.
+- **Bidragssats**: Annual administration fee on the restgæld, paid on top of rente and afdrag. It falls as the loan is paid off.
 - **ÅOP**: Årlige omkostninger i procent — the effective annual cost rate including all fees.
 - **Periodeomkostning**: Total cost of borrowing over the horizon period (ydelse + indfrielse − provenu), after tax.
 - **Indfrielse**: Redemption payoff at the horizon date.

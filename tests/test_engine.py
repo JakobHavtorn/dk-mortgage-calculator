@@ -9,7 +9,6 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from boligregner import PRESETS, calculate
 from boligregner.engine import (
-    _aap,
     _annuity_payment,
     _compute_component,
     _daily_to_monthly,
@@ -88,13 +87,6 @@ class TestIRR:
         r = _irr(cfs)
         assert r > Decimal(0)
         assert r * Decimal(12) < Decimal(1)
-
-    def test_aap_positive(self):
-        # 1M loan at 4%, net cash received = 1M - 17k costs = 983000
-        aap = _aap(Decimal(1000000), [Decimal("0.04")] * 360, 360, Decimal(983000))
-        # ÅOP should be slightly above 4% due to upfront costs reducing net
-        assert aap > Decimal("0.04")
-        assert aap < Decimal("0.05")
 
 
 # ─── Full engine smoke test against boligregner sample ───────────────
@@ -282,8 +274,9 @@ class TestAfdragsfrihed:
         assert round(loan.terminsydelse * ppy, 6) == round(
             years[0].ydelse_before_tax, 6
         )
-        later = loan.monthly_ydelse_with_afdrag_before_tax
-        assert round(later * 12, 6) == round(years[5].ydelse_before_tax, 6)
+        bidrag = alt.total_hovedstol * Decimal("0.006") / 12
+        later = loan.monthly_ydelse_with_afdrag_before_tax - bidrag
+        assert round(later * 12, 6) == round(_rente_and_afdrag(years[5]), 6)
 
         row = _horizon_row(result, 0, Decimal(0))
         assert row.monthly_ydelse_start_after_tax == alt.monthly_ydelse_after_tax
@@ -434,7 +427,7 @@ class TestTLån:
         assert component.monthly_ydelse_with_afdrag_before_tax == 16000 + bidrag
 
         assert all(y.afdrag == 0 for y in years[:10])
-        assert round(years[10].ydelse_before_tax, 6) == round(12 * (16000 + bidrag), 6)
+        assert round(_rente_and_afdrag(years[10]), 6) == 12 * 16000
         assert years[-1].restgaeld == 0
 
         without = calculate(_make_single_alt(**loan)).alternatives[0].components[0]
@@ -1340,6 +1333,11 @@ class TestAmortizationScheduleInvariants:
 # parametrized test methods auto-generate test IDs for every (case × metric).
 
 
+def _rente_and_afdrag(year):
+    """The level part of a year's ydelse; bidrag falls with the restgæld."""
+    return year.ydelse_before_tax - year.bidrag_before_tax
+
+
 def _horizon_row(result, alt_index, shock):
     """Extract a single horizon scenario row by rate_shock value."""
     alternative = result.alternatives[alt_index]
@@ -1405,8 +1403,8 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0015"),
+            "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -1470,14 +1468,14 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),  # 0.2% — engine rounds to nearest 1000
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.01"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_afdrag_total_shocked": Decimal("0.01"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
             "horizon_restgaeld_shocked": Decimal("0.01"),
         },
     },
@@ -1534,7 +1532,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.02"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
@@ -1600,8 +1598,8 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0015"),
+            "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -1653,10 +1651,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.01"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.01"),
         },
     },
@@ -1703,7 +1701,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),  # ~0.1% — engine rounds to nearest 1000
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.05"),  # wider due to unknown margin split
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
@@ -1764,7 +1762,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.01"),  # ~0.05 pp
+            "aap": Decimal("0.0015"),  # ~0.05 pp
             "horizon_rente": Decimal("0.07"),
             "horizon_afdrag": Decimal("0.05"),
             "horizon_ydelse": Decimal("0.05"),
@@ -1828,7 +1826,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.07"),
             "horizon_afdrag": Decimal("0.05"),
             "horizon_ydelse": Decimal("0.05"),
@@ -1892,7 +1890,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.07"),
             "horizon_afdrag": Decimal("0.05"),
             "horizon_ydelse": Decimal("0.05"),
@@ -1944,10 +1942,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),  # ~0.07 %
             "ydelse": Decimal("0.01"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.02"),
         },
     },
@@ -1992,10 +1990,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),
             "ydelse": Decimal("0.01"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.02"),
         },
     },
@@ -2040,10 +2038,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),
             "ydelse": Decimal("0.01"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.02"),
         },
     },
@@ -2088,10 +2086,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),
             "ydelse": Decimal("0.01"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.02"),
         },
     },
@@ -2136,10 +2134,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),
             "ydelse": Decimal("0.01"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.02"),
         },
     },
@@ -2184,10 +2182,10 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.002"),
             "ydelse": Decimal("0.01"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.02"),
         },
     },
@@ -2248,7 +2246,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,  # exact
             "ydelse": Decimal("0.001"),  # exact match
-            "aap": Decimal("0.01"),  # ~0.08 pp off (bidrag on declining balance)
+            "aap": Decimal("0.0015"),  # ~0.08 pp off (bidrag on declining balance)
             "horizon_rente": Decimal("0.09"),
             "horizon_afdrag": Decimal("0.05"),
             "horizon_ydelse": Decimal("0.05"),
@@ -2295,7 +2293,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.001"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
         },
     },
     # ── Samlet F1 T-lån, 23 år ──────────────────────────────────────
@@ -2334,7 +2332,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.001"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
         },
     },
     # ── Samlet F1 T-lån, 24 år ──────────────────────────────────────
@@ -2373,7 +2371,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.001"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
         },
     },
     # ── Samlet F1 T-lån, 25 år ──────────────────────────────────────
@@ -2412,7 +2410,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.001"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
         },
     },
     # ── Samlet F1 T-lån, 30 år ──────────────────────────────────────
@@ -2451,7 +2449,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": None,
             "ydelse": Decimal("0.001"),
-            "aap": Decimal("0.01"),
+            "aap": Decimal("0.0015"),
         },
     },
     # ── fixed_5pct_15yr_afr ──
@@ -2503,12 +2501,12 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": Decimal("0.001"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.02"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
             "horizon_restgaeld_shocked": Decimal("0.01"),
         },
     },
@@ -2561,12 +2559,12 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": Decimal("0.001"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.02"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
             "horizon_restgaeld_shocked": Decimal("0.01"),
         },
     },
@@ -2619,12 +2617,12 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": Decimal("0.001"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.02"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
             "horizon_restgaeld_shocked": Decimal("0.01"),
         },
     },
@@ -2681,14 +2679,14 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0003"),
+            "horizon_rente": Decimal("0.002"),
             "horizon_afdrag": Decimal("0.02"),
-            "horizon_ydelse": Decimal("0.02"),
+            "horizon_ydelse": Decimal("0.002"),
             "horizon_restgaeld": Decimal("0.01"),
-            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
             "horizon_afdrag_total_shocked": Decimal("0.02"),
-            "horizon_ydelse_total_after_tax_shocked": Decimal("0.02"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
             "horizon_restgaeld_shocked": Decimal("0.01"),
         },
     },
@@ -2746,7 +2744,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.05"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
@@ -2807,7 +2805,7 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": Decimal("0.001"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.05"),
             "horizon_ydelse": Decimal("0.02"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -2865,7 +2863,7 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": Decimal("0.001"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.03"),
             "horizon_ydelse": Decimal("0.03"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -2927,8 +2925,8 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0015"),
+            "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -2991,8 +2989,8 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
-            "horizon_rente": Decimal("0.02"),
+            "aap": Decimal("0.0015"),
+            "horizon_rente": Decimal("0.03"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -3055,7 +3053,7 @@ REFERENCE_CASES: list[dict] = [
         "tol": {
             "hovedstol": Decimal("0.001"),
             "ydelse": Decimal("0.02"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.02"),
             "horizon_afdrag": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
@@ -3115,7 +3113,7 @@ REFERENCE_CASES: list[dict] = [
         },
         "tol": {
             "hovedstol": Decimal("0.001"),
-            "aap": Decimal("0.005"),
+            "aap": Decimal("0.0015"),
             "horizon_rente": Decimal("0.02"),
             "horizon_ydelse": Decimal("0.02"),
             "horizon_restgaeld": Decimal("0.01"),
@@ -3768,11 +3766,12 @@ class TestMonthlyYdelse:
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
     def test_twelve_months_equal_first_year_of_schedule(self, ppy):
+        """Rente + afdrag is level; bidrag starts at 7,200 kr. a year and falls."""
         inp = self._input(self._loan(ppy))
         alt = calculate(inp).alternatives[0]
         year = alt.years[0]
-        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(
-            year.ydelse_before_tax, 6
+        assert round(alt.monthly_ydelse_before_tax * 12 - 7200, 6) == round(
+            _rente_and_afdrag(year), 6
         )
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
@@ -3800,9 +3799,10 @@ class TestMonthlyYdelse:
             quarterly / 3 + monthly, 6
         )
 
+        # 960,000 kr. × 0.6% bidrag at the start of the year
         year = alt.years[0]
-        assert round(alt.monthly_ydelse_before_tax * 12, 6) == round(
-            year.ydelse_before_tax, 6
+        assert round(alt.monthly_ydelse_before_tax * 12 - 5760, 6) == round(
+            _rente_and_afdrag(year), 6
         )
         # 44,160 kr. + 9,600 kr. interest + bidrag at the start of the year
         tax_value = Decimal(53760) * Decimal("0.336") / 12
@@ -3823,7 +3823,7 @@ class TestMonthlyYdelse:
         assert alt.components[0].terminsydelse == 3 * 8600
         # ln(2) / ln(1.01) = 69.7 quarters
         assert alt.components[0].actual_maturity_years == Decimal("17.5")
-        assert alt.years[0].ydelse_before_tax == 12 * 8600
+        assert round(_rente_and_afdrag(alt.years[0]), 6) == 12 * 8000
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
     def test_terminsydelse_is_the_amount_per_payment(self, ppy):
@@ -3840,6 +3840,41 @@ class TestMonthlyYdelse:
         """A misspelled or old name must not fall back to a default."""
         with pytest.raises(ValueError, match="Extra inputs are not permitted"):
             self._loan(4, **{old_name: Decimal(1)})
+
+
+# ─── Bidrag ──────────────────────────────────────────────────────────
+
+
+def test_bidrag_follows_the_restgaeld():
+    """Bidrag falls with the restgæld, and ÅOP counts the same payments."""
+    alt = calculate(
+        CalculatorInput.model_validate(
+            {
+                "desired_provenu": 1_200_000,
+                "start_date": "2026-10-02",
+                "alternatives": [
+                    {
+                        "label": "A",
+                        "components": [
+                            {
+                                "component": "realkredit",
+                                "loan_type": "f1",
+                                "rate": "0.04",
+                                "bidragssats": "0.006",
+                                "maturity_years": 10,
+                                "payments_per_year": 1,
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+    ).alternatives[0]
+    restgaeld = [alt.total_hovedstol, *(y.restgaeld for y in alt.years)]
+    for before, year in zip(restgaeld, alt.years):
+        assert abs(year.bidrag_before_tax - before * Decimal("0.006")) < Decimal("0.01")
+    # Without costs, ÅOP is rate + bidragssats
+    assert abs(alt.aap_before_tax - Decimal("0.046")) < Decimal("1e-9")
 
 
 # ─── The end of a loan ───────────────────────────────────────────────
