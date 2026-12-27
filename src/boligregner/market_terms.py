@@ -34,12 +34,13 @@ from .engine import (
 from .market_data import MarketData
 from .market_sources import (
     BIDRAGSSATSER,
+    CITA_OFFERS,
     DESTR,
-    FLEX_RATES,
-    FLEXKORT,
-    OBLIGATIONS,
+    FIXED_OFFERS,
+    FLEX_OFFERS,
     Institute,
     Obligation,
+    Offers,
     Source,
     average_bidragssats,
 )
@@ -81,7 +82,7 @@ MarketLoan = create_model(
             Institute,
             Field(
                 ...,
-                description="The institute whose bidragssats and costs apply. Its "
+                description="The institute whose offers apply. Its "
                 "presence asks for market terms: each term that this loan does not "
                 "give is filled in, and the result lists it.",
             ),
@@ -232,66 +233,92 @@ class _Loan:
         return LoanSpec.model_validate(self.given | found)
 
     def fill_rates(self, data: MarketData) -> None:
-        """Fill in the rate and the kurs. Raises ValueError if no source has them."""
-        request, loan_type = self.request, self.request.loan_type
-        with_afdrag = request.interest_only_years == 0
+        """Fill in the rate and the kurs that the institute offers.
+
+        Raises ValueError if we cannot read an offer of the institute: a rate from
+        another institute would make a comparison wrong.
+        """
+        loan_type = self.request.loan_type
         if loan_type == LoanType.FIXED:
             self._fill_obligation(data)
         elif loan_type == LoanType.CITA:
             # Our reference_rate is what the institute adds its rentetillæg to
-            self.fill(
+            self._fill_offer(
                 data,
-                FLEXKORT,
+                CITA_OFFERS,
                 reference_rate=lambda loan: loan.coupon - loan.margin,
                 margin=lambda loan: loan.margin,
             )
-        elif loan_type in (LoanType.CIBOR, LoanType.DESTR):
-            if loan_type == LoanType.DESTR:
-                self.fill(data, DESTR, reference_rate=lambda rate: rate)
-            known = self.given.keys() | {term.name for term in self.terms}
-            missing = [n for n in ("reference_rate", "margin") if n not in known]
-            if missing:
-                raise ValueError(
-                    f"no market value for {' and '.join(missing)} of a "
-                    f"{loan_type.value.upper()} loan: give it in the request"
-                )
+        elif loan_type == LoanType.DESTR:
+            self.fill(data, DESTR, reference_rate=lambda rate: rate)
+            self._fill_offer(data, {}, margin=None)
+        elif loan_type == LoanType.CIBOR:
+            self._fill_offer(data, {}, reference_rate=None, margin=None)
         else:
-            key = _SAME_RATE_AS.get(loan_type, loan_type), with_afdrag
-            self.fill(data, FLEX_RATES, rate=lambda rates: rates[key])
+            key = (
+                _SAME_RATE_AS.get(loan_type, loan_type),
+                self.request.interest_only_years == 0,
+            )
+
+            def rate(offers: Offers) -> Decimal:
+                if key not in offers.flex_rates:
+                    raise self._no_offer("rate")
+                return offers.flex_rates[key]
+
+            self._fill_offer(data, FLEX_OFFERS, rate=rate)
+
+    def _fill_offer(
+        self, data: MarketData, sources: dict[Institute, Source], **values: Any
+    ) -> None:
+        """Take terms from the offers of the institute that the loan names."""
+        missing = [name for name in values if name not in self.given]
+        if not missing:
+            return
+        if self.request.market_terms not in sources:
+            raise self._no_offer(*missing)
+        self.fill(data, sources[self.request.market_terms], **values)
+
+    def _no_offer(self, *names: str) -> ValueError:
+        return ValueError(
+            f"no market value for {' and '.join(names)} of a "
+            f"{self.request.loan_type.value.upper()} loan from "
+            f"{self.request.market_terms.value}: give it in the request"
+        )
 
     def _fill_obligation(self, data: MarketData) -> None:
-        """Take the rate and the kurs from the same obligation, or neither."""
-        given = self.given.keys() & {"rate", "kurs", "coupon_rate"}
-        if given:
-            if not {"rate", "kurs"} <= given:
-                raise ValueError(
-                    "rate and kurs belong to one obligation: give both or neither"
-                )
-            return
-        request = self.request
+        """Take the rate and the kurs from the same obligation.
 
-        def obligation(all_of_them: list[Obligation]) -> Obligation:
+        A given rate selects the obligation with that coupon. Without one it is the
+        highest coupon that is open, so the kurs nearest to 100.
+        """
+        request, given = self.request, self.given
+        if {"rate", "kurs"} <= given.keys():
+            return
+        if given.keys() & {"kurs", "coupon_rate"}:
+            raise ValueError("kurs and coupon_rate belong to a rate: give the rate too")
+
+        def obligation(offers: Offers) -> Obligation:
             fits = [
                 o
-                for o in all_of_them
+                for o in offers.obligations
                 if o.maturity_years >= request.maturity_years
                 and o.interest_only_years >= request.interest_only_years
                 and (o.interest_only_years > 0) == (request.interest_only_years > 0)
+                and o.coupon == given.get("rate", o.coupon)
             ]
             if not fits:
-                raise ValueError(
-                    f"no market obligation for {request.maturity_years} years: "
-                    "give rate and kurs in the request"
-                )
-            return min(fits, key=lambda o: (o.maturity_years, o.interest_only_years))
+                raise self._no_offer(*(n for n in ("rate", "kurs") if n not in given))
+            return min(
+                fits, key=lambda o: (o.maturity_years, o.interest_only_years, -o.coupon)
+            )
 
-        self.fill(
+        self._fill_offer(
             data,
-            OBLIGATIONS,
-            rate=lambda all_of_them: obligation(all_of_them).coupon,
-            # The page has the kurs that Nordea pays out. The engine needs the market
-            # kurs, and subtracts the kursfradrag itself.
-            kurs=lambda all_of_them: obligation(all_of_them).kurs + KURSFRADRAG,
+            FIXED_OFFERS,
+            rate=lambda offers: obligation(offers).coupon,
+            # The offer has the kurs that the institute pays out. The engine needs the
+            # market kurs, and subtracts its own kursfradrag.
+            kurs=lambda offers: obligation(offers).kurs + KURSFRADRAG,
         )
 
     def fill_bidragssats(self, data: MarketData, bottom: Decimal, top: Decimal) -> None:

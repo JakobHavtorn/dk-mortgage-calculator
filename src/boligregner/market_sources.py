@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from enum import Enum
@@ -93,41 +93,105 @@ def parse_destr(csv_text: str) -> Reading:
     return Reading(_percentage(rates[newest], lowest=-5), newest)
 
 
-# ─── F1, F3 and F5: Realkredit Danmark ───────────────────────────────
-
-_FLEX_PAGE = "https://rd.dk/laantyper/flexlaan-k/renteudvikling"
-
-# Kontantlånsrente per loan type, with afdrag (True) and without.
-FlexRates = dict[tuple[LoanType, bool], Decimal]
+# ─── The offers of an institute ──────────────────────────────────────
 
 
-def _fetch_flex_rates() -> Reading:
-    return parse_flex_rates(_download(_FLEX_PAGE))
+@dataclass(frozen=True)
+class Obligation:
+    """A fixed-rate bond that is open for new loans. Its kurs belongs to its coupon.
 
-
-def parse_flex_rates(html: str) -> Reading:
-    """The kontantlånsrenter of the newest refinancing date.
-
-    The first tables are for loans in DKK, with the newest date first. A later table
-    has the same columns for EUR.
+    The kurs is what the institute pays out, so after its kursfradrag.
     """
-    tables = _tables(html)
-    rates: FlexRates = {}
-    dates = set()
-    for with_afdrag, suffix in ((True, "Med afdrag"), (False, "Uden afdrag")):
-        columns = {
-            t: f"{t.value.upper()} - {suffix}"
-            for t in (LoanType.F1, LoanType.F3, LoanType.F5)
-        }
-        header, newest = _find_table(tables, "Ref. dato", *columns.values()).rows[:2]
-        row = dict(zip(header, newest, strict=True))
-        month, year = _match(r"(\w{3})-(\d\d)", row["Ref. dato"])
-        dates.add(date(2000 + int(year), _month(month), 1))
-        for loan_type, column in columns.items():
-            rates[loan_type, with_afdrag] = _percentage(row[column])
-    if len(dates) != 1:
-        raise ValueError("the rates with and without afdrag have different dates")
-    return Reading(rates, dates.pop())
+
+    maturity_years: int
+    interest_only_years: int
+    coupon: Decimal
+    kurs: Decimal
+
+
+@dataclass(frozen=True)
+class Offers:
+    """What an institute offers for a new loan today."""
+
+    obligations: tuple[Obligation, ...] = ()
+    # Kontantlånsrente per loan type, with afdrag (True) and without.
+    flex_rates: Mapping[tuple[LoanType, bool], Decimal] = field(default_factory=dict)
+
+
+# ─── Realkredit Danmark ──────────────────────────────────────────────
+
+# The page reads its numbers from these addresses. It shows the "tilbudskurs", which
+# Realkredit Danmark uses in a loan offer: the Nasdaq reference kurs of the last
+# trading day minus its kursfradrag.
+_RD_PAGE = "https://rd.dk/kurser-og-renter"
+_RD_FIXED_API = "https://rd.dk/api/Rates/GetOpenOffers"
+_RD_FLEX_API = "https://rd.dk/api/Rates/GetVariableLoans"
+_RD_KURSFRADRAG = Decimal("0.25")
+
+
+def _rd_date(offers: list[dict]) -> date:
+    day, month, year = _match(
+        r"(\d\d)-(\d\d)-(\d{4}) .*", max(offer["lastModified"] for offer in offers)
+    )
+    return date(int(year), int(month), int(day))
+
+
+def _fetch_rd_fixed() -> Reading:
+    return parse_rd_fixed(_download(_RD_FIXED_API))
+
+
+def parse_rd_fixed(text: str) -> Reading:
+    """The fixed-rate obligationer that the page shows as open for a loan offer."""
+    obligations = []
+    offers = []
+    for offer in json.loads(text, parse_float=Decimal):
+        # -1 means no price. Realkredit Danmark makes no offer when the kurs before
+        # the kursfradrag is above 100.
+        today = _number(offer["prices"][0]["price"], lowest=-1, highest=200)
+        kurs = Decimal(offer["offerprice"])
+        if min(today, kurs) <= 0 or kurs + _RD_KURSFRADRAG > 100:
+            continue
+        terms_without_afdrag = int(offer["numberOfTermsWithoutRepayment"])
+        obligations.append(
+            Obligation(
+                maturity_years=int(Decimal(offer["termToMaturityYears"])),
+                # In quarters. FlexLife has 119 of its 120.
+                interest_only_years=(terms_without_afdrag + 1) // 4,
+                coupon=_percentage(offer["nominelInterestRate"].replace(".", ",")),
+                kurs=kurs,
+            )
+        )
+        offers.append(offer)
+    if not obligations:
+        raise ValueError("no obligation is open")
+    return Reading(Offers(obligations=tuple(obligations)), _rd_date(offers))
+
+
+def _fetch_rd_flex() -> Reading:
+    return parse_rd_flex(_download(_RD_FLEX_API))
+
+
+def parse_rd_flex(text: str) -> Reading:
+    """The offered kontantlånsrente until the first refinancing."""
+    offers = {offer["name"]: offer for offer in json.loads(text)}
+    used = {
+        (loan_type, with_afdrag): f"FlexLoan_{loan_type.value.upper()}_{suffix}"
+        for loan_type in (LoanType.F1, LoanType.F3, LoanType.F5)
+        for with_afdrag, suffix in (
+            (True, "WithInstallment"),
+            (False, "WithoutInstallment"),
+        )
+    }
+    missing = set(used.values()) - offers.keys()
+    if missing:
+        raise ValueError(f"no {', '.join(sorted(missing))}")
+    rates = {
+        key: _percentage(offers[name]["offerrate"].replace(".", ","))
+        for key, name in used.items()
+    }
+    return Reading(
+        Offers(flex_rates=rates), _rd_date([offers[n] for n in used.values()])
+    )
 
 
 # ─── CITA: Realkredit Danmark ────────────────────────────────────────
@@ -174,37 +238,30 @@ def parse_flexkort(html: str) -> Reading:
     )
 
 
-# ─── Fixed rate: Nordea ──────────────────────────────────────────────
+# ─── Nordea ──────────────────────────────────────────────────────────
 
 _NORDEA_PAGE = (
     "https://www.nordea.dk/privat/produkter/boliglaan/"
     "hvad-koster-det-at-laane-en-halv-million.html"
 )
+# Nordea Kredit gives no new F1 loans.
+_NORDEA_FLEX_NAMES = {
+    "F3": (LoanType.F3, True),
+    "F5": (LoanType.F5, True),
+    "S3 Frihed10": (LoanType.F3, False),
+    "S5 Frihed10": (LoanType.F5, False),
+}
 
 
-@dataclass(frozen=True)
-class Obligation:
-    """A bond. Its kurs is only valid together with its coupon.
-
-    The kurs is the one on the page, after the kursfradrag.
-    """
-
-    maturity_years: int
-    interest_only_years: int
-    coupon: Decimal
-    kurs: Decimal
+def _fetch_nordea() -> Reading:
+    return parse_nordea(_download(_NORDEA_PAGE))
 
 
-def _fetch_obligations() -> Reading:
-    return parse_obligations(_download(_NORDEA_PAGE))
-
-
-def parse_obligations(html: str) -> Reading:
-    """The fixed-rate obligationer: coupon and kurs of each from the same row."""
-    header, *rows = _find_table(_tables(html), "Lån", "Kuponrente", "Kurs").rows
+def parse_nordea(html: str) -> Reading:
+    """The fixed-rate obligationer, and the kontantrente of F3 and F5."""
+    tables = _tables(html)
     obligations = []
-    for row in rows:
-        loan = dict(zip(header, row, strict=True))
+    for loan in _loans(_find_table(tables, "Lån", "Kuponrente", "Kurs")):
         years, afdragsfri = _match(
             r"(\d+)-årigt Obligationslån(?: Frihed(\d+))?", loan["Lån"]
         )
@@ -216,12 +273,24 @@ def parse_obligations(html: str) -> Reading:
                 kurs=_number(loan["Kurs"], lowest=50, highest=110),
             )
         )
-    if not obligations:
-        raise ValueError("no obligation")
-    day, month, year = re.search(
-        r"Kurser og beregninger pr\. (\d+)\. (\w+) (\d{4})", html
-    ).groups()
-    return Reading(obligations, date(int(year), _month(month), int(day)))
+    rates = {
+        loan["Lån"]: _percentage(loan["Kontantrente"])
+        for loan in _loans(_find_table(tables, "Lån", "Kontantrente", "Kurs"))
+    }
+    missing = _NORDEA_FLEX_NAMES.keys() - rates.keys()
+    if missing or not obligations:
+        raise ValueError(f"no {', '.join(sorted(missing)) or 'obligation'}")
+    # Each table has its own date. Take the oldest.
+    dates = [
+        date(int(year), _month(month), int(day))
+        for day, month, year in re.findall(
+            r"Kurser og beregninger pr\. (\d+)\. (\w+) (\d{4})", html
+        )
+    ]
+    if not dates:
+        raise ValueError("no date")
+    flex_rates = {key: rates[name] for name, key in _NORDEA_FLEX_NAMES.items()}
+    return Reading(Offers(tuple(obligations), flex_rates), min(dates))
 
 
 # ─── Bidragssatser: Mybanker ─────────────────────────────────────────
@@ -320,12 +389,20 @@ DESTR = Source(
     "https://www.statistikbanken.dk/DNRENTD",
     _fetch_destr,
 )
-FLEX_RATES = Source("Realkredit Danmark, FlexLån K", _FLEX_PAGE, _fetch_flex_rates)
+RD_FIXED = Source("Realkredit Danmark, tilbudskurser", _RD_PAGE, _fetch_rd_fixed)
+RD_FLEX = Source("Realkredit Danmark, FlexLån K", _RD_PAGE, _fetch_rd_flex)
 FLEXKORT = Source("Realkredit Danmark, FlexKort", _FLEXKORT_PAGE, _fetch_flexkort)
-OBLIGATIONS = Source("Nordea, obligationslån", _NORDEA_PAGE, _fetch_obligations)
+NORDEA = Source("Nordea, kurser og renter", _NORDEA_PAGE, _fetch_nordea)
 BIDRAGSSATSER = Source("Mybanker, bidragssatser", _MYBANKER_PAGE, _fetch_bidragssatser)
 
-SOURCES = (DESTR, FLEX_RATES, FLEXKORT, OBLIGATIONS, BIDRAGSSATSER)
+SOURCES = (DESTR, RD_FIXED, RD_FLEX, FLEXKORT, NORDEA, BIDRAGSSATSER)
+
+# The sources with the offers of each institute. An institute that is missing has no
+# page that we can read: Totalkredit shows its prices only to browsers, and Jyske
+# blocks automated requests.
+FIXED_OFFERS = {Institute.NORDEA: NORDEA, Institute.RD: RD_FIXED}
+FLEX_OFFERS = {Institute.NORDEA: NORDEA, Institute.RD: RD_FLEX}
+CITA_OFFERS = {Institute.RD: FLEXKORT}
 
 
 # ─── Download ────────────────────────────────────────────────────────
@@ -392,6 +469,12 @@ def _find_table(tables: list[_Table], *columns: str) -> _Table:
         if table.rows and set(columns) <= set(table.rows[0]):
             return table
     raise ValueError(f"no table with the columns {', '.join(columns)}")
+
+
+def _loans(table: _Table) -> list[dict[str, str]]:
+    """The rows of a table by the names in its first row."""
+    header, *rows = table.rows
+    return [dict(zip(header, row, strict=True)) for row in rows]
 
 
 def _tables(html: str) -> list[_Table]:

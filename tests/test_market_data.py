@@ -19,9 +19,10 @@ from boligregner.market_data import MarketData
 from boligregner.market_sources import (
     BIDRAGSSATSER,
     DESTR,
-    FLEX_RATES,
     FLEXKORT,
-    OBLIGATIONS,
+    NORDEA,
+    RD_FIXED,
+    RD_FLEX,
     SOURCES,
     CitaLoan,
     Institute,
@@ -29,9 +30,10 @@ from boligregner.market_sources import (
     average_bidragssats,
     parse_bidragssatser,
     parse_destr,
-    parse_flex_rates,
     parse_flexkort,
-    parse_obligations,
+    parse_nordea,
+    parse_rd_fixed,
+    parse_rd_flex,
 )
 from boligregner.market_terms import (
     CalculationRequest,
@@ -53,9 +55,10 @@ def _read(name: str) -> str:
 
 READINGS = {
     DESTR: lambda: parse_destr(_read("dst_destr.csv")),
-    FLEX_RATES: lambda: parse_flex_rates(_read("rd_flexlaan_k.html")),
+    RD_FIXED: lambda: parse_rd_fixed(_read("rd_fixed.json")),
+    RD_FLEX: lambda: parse_rd_flex(_read("rd_flex.json")),
     FLEXKORT: lambda: parse_flexkort(_read("rd_flexkort.html")),
-    OBLIGATIONS: lambda: parse_obligations(_read("nordea_obligationslaan.html")),
+    NORDEA: lambda: parse_nordea(_read("nordea_kurser.html")),
     BIDRAGSSATSER: lambda: parse_bidragssatser(_read("mybanker_bidragssatser.html")),
 }
 
@@ -88,33 +91,50 @@ class TestParseDestr:
             parse_destr(csv)
 
 
-class TestParseFlexRates:
-    PAGE = "rd_flexlaan_k.html"
-
-    def test_newest_refinancing_in_dkk(self):
-        reading = parse_flex_rates(_read(self.PAGE))
-        assert reading.data == {
-            (LoanType.F1, True): Decimal("0.0346"),
-            (LoanType.F3, True): Decimal("0.0349"),
-            (LoanType.F5, True): Decimal("0.0357"),
-            (LoanType.F1, False): Decimal("0.0343"),
-            (LoanType.F3, False): Decimal("0.0346"),
-            (LoanType.F5, False): Decimal("0.0353"),
+class TestParseRdFixed:
+    def test_obligationer_that_are_open_for_an_offer(self):
+        """Not 5% above 100, not 1% without a price today, and not a closed bond."""
+        reading = parse_rd_fixed(_read("rd_fixed.json"))
+        assert set(reading.data.obligations) == {
+            Obligation(10, 0, Decimal("0.02"), Decimal("92.7044")),
+            Obligation(20, 0, Decimal("0.03"), Decimal("92.05")),
+            Obligation(20, 0, Decimal("0.04"), Decimal("97.9737")),
+            Obligation(30, 0, Decimal("0.04"), Decimal("95.8616")),
+            Obligation(30, 10, Decimal("0.04"), Decimal("94.4057")),
+            Obligation(30, 30, Decimal("0.04"), Decimal("92.6037")),
         }
-        assert reading.as_of == date(2027, 1, 1)
+        assert reading.as_of == date(2026, 12, 23)
+
+    @pytest.mark.parametrize("text", ["", "[]", "[{}]", "<html>"])
+    def test_unexpected_answer(self, text):
+        with pytest.raises((ValueError, KeyError)):
+            parse_rd_fixed(text)
+
+
+class TestParseRdFlex:
+    def test_offered_rates(self):
+        reading = parse_rd_flex(_read("rd_flex.json"))
+        assert reading.data.flex_rates == {
+            (LoanType.F1, True): Decimal("0.0338"),
+            (LoanType.F3, True): Decimal("0.032452"),
+            (LoanType.F5, True): Decimal("0.03304"),
+            (LoanType.F1, False): Decimal("0.0338"),
+            (LoanType.F3, False): Decimal("0.032228"),
+            (LoanType.F5, False): Decimal("0.0328"),
+        }
+        assert reading.as_of == date(2026, 12, 23)
 
     @pytest.mark.parametrize(
         ("old", "new", "message"),
         [
-            ("Med afdrag", "Afdrag", "no table"),
-            ("3,46", "-", "unexpected text '-'"),
-            ("3,46", "-0,17", "not between 0 and 20"),
-            ("3,46", "346", "not between 0 and 20"),
+            ("FlexLoan_F3_With", "FlexLoan_F4_With", "no FlexLoan_F3_WithInstallment"),
+            ('"offerrate": "3.38"', '"offerrate": "-"', "unexpected text '-'"),
+            ('"offerrate": "3.38"', '"offerrate": "338"', "not between 0 and 20"),
         ],
     )
-    def test_unexpected_page(self, old, new, message):
+    def test_unexpected_answer(self, old, new, message):
         with pytest.raises(ValueError, match=message):
-            parse_flex_rates(_read(self.PAGE).replace(old, new))
+            parse_rd_flex(_read("rd_flex.json").replace(old, new))
 
 
 class TestParseFlexkort:
@@ -140,32 +160,43 @@ class TestParseFlexkort:
             parse_flexkort(_read(self.PAGE).replace(old, new))
 
 
-class TestParseObligations:
-    PAGE = "nordea_obligationslaan.html"
+class TestParseNordea:
+    PAGE = "nordea_kurser.html"
 
     def test_coupon_and_kurs_of_each_obligation(self):
-        reading = parse_obligations(_read(self.PAGE))
+        reading = parse_nordea(_read(self.PAGE))
         four = Decimal("0.04")
-        assert reading.data == [
+        assert reading.data.obligations == (
             Obligation(15, 0, four, Decimal("97.93")),
             Obligation(20, 0, four, Decimal("97.93")),
             Obligation(30, 0, four, Decimal("95.90")),
             Obligation(30, 10, four, Decimal("94.55")),
             Obligation(30, 30, four, Decimal("92.68")),
-        ]
+        )
         assert reading.as_of == date(2026, 12, 21)
+
+    def test_kontantrente_of_f3_and_f5(self):
+        """Nordea has no F1 for new loans."""
+        assert parse_nordea(_read(self.PAGE)).data.flex_rates == {
+            (LoanType.F3, True): Decimal("0.0317"),
+            (LoanType.F5, True): Decimal("0.0329"),
+            (LoanType.F3, False): Decimal("0.0314"),
+            (LoanType.F5, False): Decimal("0.0327"),
+        }
 
     @pytest.mark.parametrize(
         ("old", "new", "message"),
         [
             ("30-årigt Obligationslån<", "30 år<", "unexpected text '30 år'"),
             ("95,90", "", "unexpected text ''"),
-            ("Kurs<", "Pris<", "no table"),
+            ("Kuponrente<", "Rente<", "no table"),
+            ("Kontantrente<", "Rente<", "no table"),
+            ("<td>F3<", "<td>F4<", "no F3"),
         ],
     )
     def test_unexpected_page(self, old, new, message):
         with pytest.raises(ValueError, match=message):
-            parse_obligations(_read(self.PAGE).replace(old, new))
+            parse_nordea(_read(self.PAGE).replace(old, new))
 
 
 class TestParseBidragssatser:
@@ -302,7 +333,7 @@ def _loan(loan_type="f1", **changes) -> dict:
         "component": "realkredit",
         "loan_type": loan_type,
         "maturity_years": 30,
-        "market_terms": "nordea",
+        "market_terms": "rd",
     }
     return loan | changes
 
@@ -330,47 +361,50 @@ class TestMarketTerms:
         [
             (
                 _loan("fixed"),
-                {"rate": "0.04", "kurs": "96.00", "bidragssats": "0.005375"},
+                {"rate": "0.04", "kurs": "95.9616", "bidragssats": "0.005605"},
             ),
-            (_loan("f1"), {"rate": "0.0346", "bidragssats": "0.0105"}),
-            (_loan("f3"), {"rate": "0.0349", "bidragssats": "0.0095"}),
-            (_loan("f5"), {"rate": "0.0357", "bidragssats": "0.0075"}),
+            (_loan("f1"), {"rate": "0.0338", "bidragssats": "0.010225"}),
+            (_loan("f3"), {"rate": "0.032452", "bidragssats": "0.009725"}),
+            (_loan("f5"), {"rate": "0.03304", "bidragssats": "0.007725"}),
             (
                 _loan("t", fixed_monthly_ydelse="12000"),
-                {"rate": "0.0346", "bidragssats": "0.0105"},
+                {"rate": "0.0338", "bidragssats": "0.010225"},
             ),
             (
                 _loan("cita"),
                 {
                     "reference_rate": "0.0252",
                     "margin": "0.005",
-                    "bidragssats": "0.0075",
+                    "bidragssats": "0.008563",
                 },
             ),
             (
                 _loan("destr", margin="0.004"),
-                {"reference_rate": "0.02255", "bidragssats": "0.0075"},
+                {"reference_rate": "0.02255", "bidragssats": "0.008563"},
             ),
             (
                 _loan("cibor", reference_rate="0.025", margin="0.004"),
-                {"bidragssats": "0.0075"},
+                {"bidragssats": "0.008563"},
             ),
             (
                 _loan("f5", interest_only_years=10),
-                {"rate": "0.0353", "bidragssats": "0.009413"},
+                {"rate": "0.0328", "bidragssats": "0.009725"},
             ),
             (
                 _loan("fixed", interest_only_years=10),
-                {"rate": "0.04", "kurs": "94.65", "bidragssats": "0.007125"},
+                {"rate": "0.04", "kurs": "94.5057", "bidragssats": "0.007605"},
             ),
+            # The shortest obligation that covers the term, at its highest coupon
             (
                 _loan("fixed", maturity_years=17),
-                {"rate": "0.04", "kurs": "98.03", "bidragssats": "0.005375"},
+                {"rate": "0.04", "kurs": "98.0737", "bidragssats": "0.005605"},
+            ),
+            # A given rate selects the obligation
+            (
+                _loan("fixed", maturity_years=20, rate="0.03"),
+                {"kurs": "92.15", "bidragssats": "0.005605"},
             ),
         ],
-        ids=lambda x: "-".join(map(str, list(x.values())[1:3]))
-        if "component" in x
-        else "",
     )
     def test_terms_of_each_loan_type(self, market, loan, expected):
         (spec,), (terms,) = market.fill(loan)
@@ -380,9 +414,33 @@ class TestMarketTerms:
         }
         assert {t.status for t in terms.values()} == {TermStatus.LIVE}
         assert costs.status == TermStatus.PRICE_LIST
-        assert costs.as_of == date(2026, 9, 11)
+        assert costs.as_of == date(2026, 9, 23)
         for name, term in (terms | {costs.name: costs}).items():
             assert getattr(spec, name) == term.value
+
+    def test_the_rates_follow_the_institute(self, market):
+        for loan, nordea, rd in (
+            (_loan("f3"), "0.0317", "0.032452"),
+            (_loan("f5", interest_only_years=10), "0.0327", "0.0328"),
+        ):
+            for institute, rate in (("nordea", nordea), ("rd", rd)):
+                _, (terms,) = market.fill(loan | {"market_terms": institute})
+                assert terms["rate"].value == Decimal(rate)
+
+    @pytest.mark.parametrize(
+        ("loan_type", "institute"),
+        [("f1", "nordea"), ("cita", "nordea")]
+        + [(t, i) for t in ("fixed", "f3", "cita") for i in ("nykredit", "jyske")],
+    )
+    def test_no_rate_from_another_institute(self, market, loan_type, institute):
+        message = f"of a {loan_type.upper()} loan from {institute}"
+        with pytest.raises(ValueError, match=message):
+            market.fill(_loan(loan_type, market_terms=institute))
+
+    def test_own_rate_with_the_bidrag_and_costs_of_the_institute(self, market):
+        _, (terms,) = market.fill(_loan("f3", market_terms="nykredit", rate="0.032"))
+        assert set(terms) == {"bidragssats", "udstedelsesomkostninger_kr"}
+        assert terms["bidragssats"].value == Decimal("0.01075")
 
     @pytest.mark.parametrize(
         ("name", "value"),
@@ -409,20 +467,23 @@ class TestMarketTerms:
         assert "rate" in terms
 
     def test_origin_of_a_live_term(self, market):
-        _, (terms,) = market.fill(_loan("fixed"))
+        _, (terms,) = market.fill(_loan("fixed", market_terms="nordea"))
         term = terms["kurs"]
-        assert (term.source, term.url) == (OBLIGATIONS.name, OBLIGATIONS.url)
+        assert (term.source, term.url) == (NORDEA.name, NORDEA.url)
         assert term.as_of == date(2026, 12, 21)
         assert term.retrieved_at == market.now
         assert term.problem is None
 
     def test_the_fixed_loan_pays_out_the_kurs_on_the_page(self, market):
-        result = calculate_request(_request(_loan("fixed")), market.data)
-        assert result.alternatives[0].components[0].kurs == Decimal("95.90")
+        for institute, kurs in (("nordea", "95.90"), ("rd", "95.8616")):
+            request = _request(_loan("fixed", market_terms=institute))
+            result = calculate_request(request, market.data)
+            assert result.alternatives[0].components[0].kurs == Decimal(kurs)
 
     def test_the_costs_fit_the_result(self, market):
         """The engine has the same hovedstol as the price list used."""
-        for loan in (_loan("fixed"), _loan("f1"), _loan("cita")):
+        nordea = {"market_terms": "nordea"}
+        for loan in (_loan("fixed", **nordea), _loan("f3", **nordea)):
             result = calculate_request(_request(loan), market.data)
             component = result.alternatives[0].components[0]
             kursvaerdi = component.kontant + component.udstedelsesomkostninger
@@ -437,15 +498,17 @@ class TestMarketTerms:
     def test_bidrag_follows_the_part_of_the_home(self, market):
         """1 of 5 million kr. is within 0-40%."""
         input = {"ejendomsvaerdi": 5_000_000, "ejendomstype": "private"}
-        _, (terms,) = market.fill(_loan("f1"), desired_provenu=1_000_000, **input)
-        assert terms["bidragssats"].value == Decimal("0.0065")
+        _, (terms,) = market.fill(
+            _loan("f3", market_terms="nordea"), desired_provenu=1_000_000, **input
+        )
+        assert terms["bidragssats"].value == Decimal("0.0060")
 
     def test_the_second_realkreditlaan_is_on_top_of_the_first(self, market):
-        half = {"provenu_share": "0.5"}
-        _, (first, second) = market.fill(_loan("f1", **half), _loan("f1", **half))
-        assert first["bidragssats"].value == Decimal("0.0065")
+        half = {"provenu_share": "0.5", "market_terms": "nordea"}
+        _, (first, second) = market.fill(_loan("f3", **half), _loan("f3", **half))
+        assert first["bidragssats"].value == Decimal("0.0060")
         # Half in 40-60%, half in 60-80%
-        assert second["bidragssats"].value == Decimal("0.0145")
+        assert second["bidragssats"].value == Decimal("0.0130")
 
     def test_a_bank_loan_does_not_change_the_bidragssats(self, market):
         bank = {
@@ -455,8 +518,10 @@ class TestMarketTerms:
             "maturity_years": 20,
             "provenu_share": "0.2",
         }
-        specs, (terms, none) = market.fill(_loan("f1", provenu_share="0.8"), bank)
-        assert terms["bidragssats"].value == Decimal("0.0105")
+        specs, (terms, none) = market.fill(
+            _loan("f3", provenu_share="0.8", market_terms="nordea"), bank
+        )
+        assert terms["bidragssats"].value == Decimal("0.0095")
         assert none == {}
         assert specs[1] == LoanSpec.model_validate(bank)
 
@@ -464,17 +529,19 @@ class TestMarketTerms:
         self, market
     ):
         for payments, expected in ((4, "0.010225"), (12, "0.009725")):
-            _, (terms,) = market.fill(
-                _loan("f1", market_terms="rd", payments_per_year=payments)
-            )
+            _, (terms,) = market.fill(_loan("f1", payments_per_year=payments))
             assert terms["bidragssats"].value == Decimal(expected)
 
     @pytest.mark.parametrize(
         ("loan", "input", "message"),
         [
-            (_loan("fixed", rate="0.03"), {}, "belong to one obligation"),
-            (_loan("fixed", kurs="99"), {}, "belong to one obligation"),
-            (_loan("fixed", maturity_years=35), {}, "no market obligation"),
+            (_loan("fixed", rate="0.03"), {}, "no market value for kurs"),
+            (_loan("fixed", kurs="99"), {}, "belong to a rate"),
+            (
+                _loan("fixed", maturity_years=35),
+                {},
+                "no market value for rate and kurs",
+            ),
             (
                 _loan("fixed", maturity_years=20, interest_only_years=10),
                 {},
@@ -483,8 +550,18 @@ class TestMarketTerms:
             (_loan("destr"), {}, "no market value for margin of a DESTR loan"),
             (_loan("cibor"), {}, "reference_rate and margin of a CIBOR loan"),
             (_loan("t"), {}, "T requires fixed_monthly_ydelse"),
-            (_loan("cita", market_terms="jyske"), {}, "jyske has no CITA loan"),
-            (_loan("f1", market_terms="jyske"), {}, "no price list for jyske"),
+            (
+                _loan(
+                    "cita", market_terms="jyske", reference_rate="0.02", margin="0.01"
+                ),
+                {},
+                "jyske has no CITA loan",
+            ),
+            (
+                _loan("f1", market_terms="jyske", rate="0.03"),
+                {},
+                "no price list for jyske",
+            ),
             (
                 _loan("f1"),
                 {"ejendomsvaerdi": 5_000_000, "ejendomstype": "leisure"},
@@ -525,8 +602,8 @@ class TestDownloads:
     def test_reading_is_kept_for_six_hours(self, market):
         market.fill(_loan())
         market.now += timedelta(hours=5, minutes=59)
-        market.fill(_loan(market_terms="rd"))
-        assert market.downloads == [FLEX_RATES, BIDRAGSSATSER]
+        market.fill(_loan(payments_per_year=12))
+        assert market.downloads == [RD_FLEX, BIDRAGSSATSER]
         market.now += timedelta(minutes=1)
         market.fill(_loan())
         assert len(market.downloads) == 4
@@ -534,7 +611,7 @@ class TestDownloads:
     def test_source_that_stops_working_gives_its_last_value(self, market):
         _, (first,) = market.fill(_loan())
         market.now += timedelta(hours=7)
-        market.down = {FLEX_RATES}
+        market.down = {RD_FLEX}
         _, (stale,) = market.fill(_loan())
         assert stale["rate"] == first["rate"].model_copy(
             update={"status": TermStatus.STALE, "problem": "TimeoutError: timed out"}
@@ -542,17 +619,17 @@ class TestDownloads:
         assert stale["bidragssats"].status == TermStatus.LIVE
 
     def test_failed_source_waits_before_the_next_try(self, market):
-        market.down = {FLEX_RATES}
+        market.down = {RD_FLEX}
         for minutes, downloads in ((0, 1), (14, 1), (1, 2)):
             market.now += timedelta(minutes=minutes)
             with pytest.raises(Exception, match="FlexLån K fails: TimeoutError"):
                 market.fill(_loan())
-            assert market.downloads.count(FLEX_RATES) == downloads
+            assert market.downloads.count(RD_FLEX) == downloads
 
     def test_concurrent_callers_share_one_download(self, market):
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(lambda _: market.fill(_loan()), range(8)))
-        assert market.downloads == [FLEX_RATES, BIDRAGSSATSER]
+        assert market.downloads == [RD_FLEX, BIDRAGSSATSER]
 
 
 # ─── Adapters ────────────────────────────────────────────────────────
@@ -584,7 +661,7 @@ class TestHttp:
         assert "margin of a DESTR loan" in response.json()["detail"]
 
     def test_failed_source(self, client, market):
-        market.down = {FLEX_RATES}
+        market.down = {RD_FLEX}
         response = client.post("/api/calculate", json=_data(_loan("f1")))
         assert response.status_code == 503
         assert "FlexLån K fails" in response.json()["detail"]

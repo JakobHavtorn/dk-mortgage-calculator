@@ -29,8 +29,10 @@ flowchart LR
     engine --> result["Result with<br>market_terms: value, source, date"]
 ```
 
-- **A given value wins.** `null` counts as not given. For a fixed-rate loan, give both `rate`
-  and `kurs` or neither: they belong to one obligation.
+- **Every term is from the institute that the loan names.** We never use the rate of another
+  institute, because that would make a comparison wrong.
+- **A given value wins.** `null` counts as not given. For a fixed-rate loan, a given `rate`
+  selects the obligation with that coupon. A given `kurs` needs its `rate`.
 - **No guesses.** If no source has a term, the answer is an error (422) that names the field. If
   a source fails and never worked before, the answer is a 503. Give the value to go on.
 - **Downloads:** nothing downloads at import, when a page opens, or for a loan without
@@ -51,44 +53,61 @@ To add a source, write its two functions, add a `Source` to `SOURCES`, and use i
 
 ## Where each term comes from
 
-| Loan | Term | Source | 27 December 2026 |
-|---|---|---|---|
-| FIXED | `rate` and `kurs` | [Nordea, "Hvad koster det at låne 500.000 kr."](https://www.nordea.dk/privat/produkter/boliglaan/hvad-koster-det-at-laane-en-halv-million.html) | 4%, kurs 95.90 on the page (30 years) |
-| F1, F3, F5 | `rate` | [Realkredit Danmark, FlexLån K](https://rd.dk/laantyper/flexlaan-k/renteudvikling) | 3.46%, 3.49%, 3.57% |
-| T | `rate` | The F1 rate of the same page | 3.46% |
-| CITA | `reference_rate` and `margin` | [Realkredit Danmark, FlexKort](https://rd.dk/laantyper/flexkort/renteudvikling) | 2.52% + 0.50% |
-| DESTR | `reference_rate` | Danmarks Statistik, table DNRENTD | 2.255% |
-| All | `bidragssats` | [Mybanker, bidragssatser](https://www.mybanker.dk/sammenlign/bolig/bidragssatser) | per institute |
-| All | `udstedelsesomkostninger_kr` | The price list of the institute | per institute |
+Offers for a new loan, read on 27 December 2026:
 
-**Without a source:** `margin` of DESTR, `reference_rate` and `margin` of CIBOR, and the costs of
-Jyske Realkredit. We found no institute that offers a new DESTR or CIBOR loan for a private home.
-Jyske blocks automated requests (403).
+| Loan | Term | Realkredit Danmark | Nordea | Totalkredit | Jyske |
+|---|---|---|---|---|---|
+| FIXED, 30 years | `rate`, `kurs` | 4%, 95.86 | 4%, 95.90 | – | – |
+| F1 (and T) | `rate` | 3.38% | not offered | – | – |
+| F3 | `rate` | 3.25% | 3.17% | – | – |
+| F5 | `rate` | 3.30% | 3.29% | – | – |
+| CITA | `reference_rate`, `margin` | 2.52% + 0.50% | – | – | not offered |
+| All | `bidragssats` | yes | yes | yes | yes |
+| All | `udstedelsesomkostninger_kr` | yes | yes | yes | – |
 
-The rate is not specific to the institute in `market_terms`: it always comes from the source in
-the table. The bidragssats and the costs are specific.
+A "–" has no source: the caller gives the value, or gets an error that names it.
+
+- **DESTR:** `reference_rate` is 2.255% from Danmarks Statistik, table DNRENTD, for every
+  institute. `margin` has no source.
+- **CIBOR:** no source. Realkredit Danmark shows the rate of its Cibor6 loan, but not the
+  rentetillæg in it.
+
+| Source | Page |
+|---|---|
+| Realkredit Danmark, tilbudskurser and FlexLån K | [Kurser og renter](https://rd.dk/kurser-og-renter), from the JSON that the page loads (`/api/Rates/GetOpenOffers`, `/api/Rates/GetVariableLoans`) |
+| Realkredit Danmark, FlexKort | [Renteudvikling](https://rd.dk/laantyper/flexkort/renteudvikling) |
+| Nordea | [Hvad koster det at låne 500.000 kr.](https://www.nordea.dk/privat/produkter/boliglaan/hvad-koster-det-at-laane-en-halv-million.html) |
+| Mybanker | [Bidragssatser](https://www.mybanker.dk/sammenlign/bolig/bidragssatser) |
+
+**Totalkredit** has [a price list](https://www.totalkredit.dk/boliglan/kurser-og-priser/) that a
+browser can show. Its data address does not answer our client, so we do not read it. Another page
+has [the auction results](https://www.totalkredit.dk/boliglan/mit-laan/rentetilpasning/rentetilpasning-resultater/)
+(F1 3.44%, F3 3.44%, F5 3.53%), but those are for existing loans that are refinanced on 1 January
+2027, not for a new loan. **Jyske** blocks automated requests (403).
 
 The robots.txt files of Realkredit Danmark, Nordea and Mybanker allow these pages. The Statbank
 API has no robots.txt; its data has the CC 4.0 BY licence.
 
 ### Fixed rate
 
-We take the shortest obligation that covers the term: 15, 20 or 30 years. With afdragsfrihed it
-is the 30-year obligation with 10 years of afdragsfrihed. Nordea chooses the coupon it shows, so
-the coupon can change.
-
-**Kursfradrag (inference):** the page does not say if its kurs is before or after the
-kursfradrag. We take it as after. On 21 December the debitorrenter for 15, 20 and 30 years
-(4.38%, 4.31% and 4.42%) follow exactly from the kurs on the page, and not from a kurs that is
-0.10 lower. `LoanSpec.kurs` is the market kurs, so we add the 0.10 that the engine subtracts:
-kurs 95.90 on the page gives 96.00 in the loan, and the loan pays out 95.90.
+- **Term:** the shortest obligation that covers the term. Realkredit Danmark has 10, 20 and 30
+  years, Nordea 15, 20 and 30. With afdragsfrihed it is the 30-year obligation for that.
+- **Coupon:** the highest one that is open, so the kurs nearest to 100. Realkredit Danmark makes
+  no offer above kurs 100. Give `rate` to choose another coupon.
+- **Kurs:** both kurser are what the institute pays out. Realkredit Danmark says so: its
+  tilbudskurs is the Nasdaq reference kurs minus 0.25. Nordea does not say it, but its
+  debitorrenter for 15, 20 and 30 years follow exactly from the kurs on the page, and not from
+  one that is 0.10 lower. `LoanSpec.kurs` is the market kurs, so we add the 0.10 that the engine
+  subtracts. The loan then pays out the kurs of the institute.
 
 ### F1, F3, F5 and T
 
-These are nominal rates after kursfradrag and before bidrag, as `LoanSpec.rate` needs. The page
-has separate rates for loans with and without afdrag. The number is from the last auction. A new
-loan can get another rate until the next refinancing. A T-lån is a loan with yearly refinancing
-here, so it has the F1 rate and bidragssats.
+The rate is the kontantlånsrente that the institute offers today, until the first refinancing. It
+is after kursfradrag and before bidrag, as `LoanSpec.rate` needs, with separate values for loans
+with and without afdrag. It is not the auction rate that existing loans get at a refinancing: on
+27 December, F3 had 3.25% for a new loan and 3.49% from the auction at Realkredit Danmark.
+
+A T-lån is a loan with yearly refinancing here, so it has the F1 rate and bidragssats.
 
 ### CITA
 
@@ -145,8 +164,9 @@ Check them when a year changes.
 
 | Source | Gives | State on 27 December 2026 |
 |---|---|---|
-| Realkredit Danmark, FlexLån K | F2, F4 and F10 | Works, but `LoanType` does not have them |
-| Nordea, same page as the fixed rate | F3 and F5 kontantrente, Kort Rente | Works: F3 3.17%, F5 3.29%. It has no F1 |
+| Realkredit Danmark, `GetVariableLoans` | F10, FlexLife and Cibor6 | Works, but `LoanType` has no F10 or FlexLife |
+| Realkredit Danmark, [FlexLån K renteudvikling](https://rd.dk/laantyper/flexlaan-k/renteudvikling) | Auction rates since 1997 | Works. They are for existing loans at a refinancing |
+| Nordea, Kort Rente | Kuponrente and kurs of its CITA loan | Works: 2.59%, 99.91. It does not show the rentetillæg |
 | ECB, `MIR/M.DK.B.A2C.A.R.A.2250.DKK.N` | Average rate of new housing loans in Denmark | Works: 4.14% for October 2026, but the answer took 12 seconds |
 | Danmarks Statistik, table DNRNURI | Average effective rate and bidragssats per fixation period | Works. An effective rate includes bidrag, so it is not a `rate` |
 | Finans Danmark, obligationsrenter | Average bond yields, as XLSX | The page works; we did not open the file. A yield is not the coupon of a bond, so do not combine it with a kurs |
