@@ -76,6 +76,9 @@ class LoanRules:
     optional: tuple[str, ...] = ("rate_fixed_until", "indfrielseskurs")
     # The rate never changes: the loan is a callable obligation, see kurs.py.
     fixed_rate: bool = False
+    # The hovedstol follows from the kurs after the kursfradrag, as on
+    # boligregner.dk. False: a kontantlån, with a hovedstol at par.
+    obligationslaan: bool = False
     # When the rate first changes, by default. Both None: no date applies.
     years_at_one_rate: int | None = None
     months_between_fixings: int | None = None
@@ -102,7 +105,10 @@ class LoanRules:
 _REFERENCE_RATE = ("reference_rate", "margin")
 
 LOAN_RULES: dict[LoanType, LoanRules] = {
-    LoanType.FIXED: LoanRules(optional=("coupon_rate",), fixed_rate=True),
+    # A kontantlån when it has a coupon_rate
+    LoanType.FIXED: LoanRules(
+        optional=("coupon_rate",), fixed_rate=True, obligationslaan=True
+    ),
     LoanType.F1: LoanRules(years_at_one_rate=1),
     LoanType.F3: LoanRules(years_at_one_rate=3),
     LoanType.F5: LoanRules(years_at_one_rate=5),
@@ -117,6 +123,7 @@ LOAN_RULES: dict[LoanType, LoanRules] = {
         required=_REFERENCE_RATE,
         months_between_fixings=6,
         accrued_reference_rate=_actual_360_to_365,
+        obligationslaan=True,
     ),
     LoanType.CIBOR: LoanRules(required=_REFERENCE_RATE, months_between_fixings=3),
     LoanType.DESTR: LoanRules(

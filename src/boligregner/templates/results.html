@@ -683,8 +683,8 @@ const LOAN_TYPES = [
   { value: 'cibor', label: 'CIBOR (variabel)' },
 ];
 
-// Loan types that have a kurs (only fixed obligations trade at a discount)
-const TYPES_WITH_KURS = ['fixed'];
+// Loan types whose hovedstol depends on the kurs
+const TYPES_WITH_KURS = ['fixed', 'cita'];
 // Loan types with a date for the first rate change, and the default without one
 const RATE_FIXED_FOR = { f1: '1 år', f3: '3 år', f5: '5 år', t: '1 år', cita: 'næste halvår', cibor: 'næste kvartal' };
 

@@ -18,7 +18,8 @@ The code uses the Danish mortgage terms, so it can be compared directly with bol
 | `kontant` | kontant | Net cash the calculated loan pays out |
 | `hovedstol` | hovedstol | Loan principal at the start |
 | `obligationshovedstol` | obligationshovedstol | Face value of the bonds behind a kontantlån |
-| `kurs` | kurs | Bond price at the start, in percent of par |
+| `kurs` | kurs | Bond price at the start, in percent of par. For a FIXED or CITA loan the input is the market kurs, and the result is after the `kursfradrag` |
+| `kursfradrag` | kursfradrag | Points that the institute subtracts from the kurs when it pays out a loan |
 | `gns_kurs` | gennemsnitlig kurs | Average `kurs` of the loans in an alternative |
 | `kursvaerdi` | kursværdi | Market value of the loan: `hovedstol` × `kurs` / 100, or `hovedstol` for a kontantlån |
 | `udstedelsesomkostninger` | udstedelsesomkostninger | Costs to issue the loan, in kr. As input: `_kr` for an amount, `_pct` for a fraction of `hovedstol` (0.0177 = 1.77%) |

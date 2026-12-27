@@ -28,12 +28,14 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 
 All realkredit loans fall into two classes:
 
-- **Kontantlån** (F1/F3/F5, T, CITA/CIBOR/DESTR, and FIXED with `coupon_rate` set): hovedstol = kursværdi at par =
+- **Kontantlån** (F1/F3/F5, T, CIBOR/DESTR, and FIXED with `coupon_rate` set): hovedstol = kursværdi at par =
   `round_up_1000(provenu + udst.omk)`. Amortization runs on this par hovedstol.
   `obligationshovedstol` (the nominal bond amount) is tracked separately for bond
   pricing and redemption. `kursvaerdi = hovedstol` (at par).
-- **Obligationslån** (FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
+- **Obligationslån** (CITA, and FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
   `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
+
+For FIXED and CITA realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`_kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
 
 Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
@@ -90,7 +92,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 - Do not modify http_server.py templates path logic (uses `Path(__file__).parent`)
 - Do not use `text-transform: uppercase` on labels (sentence case only)
 - Do not hardcode alternative count or color count — both are dynamic
-- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CITA/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
+- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
 - Do not treat bidrag as non-deductible for any realkredit loan type
 - Do not use `TaxDeduction.FLAT` outside comparisons with boligregner.dk; every reference case asks for it explicitly
 

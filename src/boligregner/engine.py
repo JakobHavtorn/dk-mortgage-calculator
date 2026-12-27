@@ -52,6 +52,9 @@ _DAYS_PER_YEAR = Decimal("365.25")
 # kurtage as a fraction of the kursværdi of the obligationer that are bought.
 _INDFRIELSESGEBYR = Decimal(1000)
 _KURTAGE = Decimal("0.002")
+# The institute pays out the kurs of a FIXED or CITA loan minus this many points.
+# boligregner.dk uses 0.10: a kurs of 96.04 pays out 95.94.
+_KURSFRADRAG = Decimal("0.10")
 # A smaller restgæld (kr.) is a rounding error of the annuity, not debt.
 _PAID_OFF = Decimal("0.005")
 
@@ -402,12 +405,30 @@ class _Schedule:
 def _is_kontantlaan(spec: LoanSpec) -> bool:
     """True when amortization runs on kontantlånshovedstol (at par).
 
-    Kontantlån (flexlån, reference-rate, T-lån) amortize on the mortgage
-    amount (provenu + udst.omk). A FIXED bond with coupon_rate set (deep-discount
-    refinance) also uses the kontantlån path — the borrower amortizes on the cash
-    received, not the bond face value.
+    Kontantlån (flexlån, T-lån, CIBOR, DESTR) amortize on the mortgage
+    amount (provenu + udst.omk). CITA is an obligationslån, as on boligregner.dk;
+    no reference case shows which one CIBOR and DESTR are. A FIXED bond with
+    coupon_rate set (deep-discount refinance) also uses the kontantlån path — the
+    borrower amortizes on the cash received, not the bond face value.
     """
-    return not spec.rules.fixed_rate or spec.coupon_rate is not None
+    return not spec.rules.obligationslaan or spec.coupon_rate is not None
+
+
+def _kurs_after_fradrag(spec: LoanSpec) -> Decimal:
+    """The kurs that the borrower gets when the loan is paid out.
+
+    Only for FIXED and CITA realkredit. The rate of a flexlån or T-lån already
+    includes the kursfradrag, no reference case shows one for CIBOR and DESTR, and
+    a bank loan has none.
+    """
+    if not spec.rules.obligationslaan or spec.component != LoanComponent.REALKREDIT:
+        return spec.kurs
+    kurs = spec.kurs - _KURSFRADRAG
+    if kurs <= _ZERO:
+        raise ValueError(
+            f"Kurs {spec.kurs} must be above the kursfradrag of {_KURSFRADRAG}"
+        )
+    return kurs
 
 
 def _hovedstol_for_provenu(
@@ -599,9 +620,10 @@ def _compute_component(
     applies it once it knows them all.
     """
     kontantlaan = _is_kontantlaan(spec)
+    kurs = _kurs_after_fradrag(spec)
     hovedstol, obligationshovedstol, raw_hovedstol = _hovedstol_for_provenu(
         component_provenu,
-        spec.kurs,
+        kurs,
         spec.udstedelsesomkostninger_pct,
         spec.udstedelsesomkostninger_kr,
         kontantlaan=kontantlaan,
@@ -619,7 +641,7 @@ def _compute_component(
         # Obligationslån: kursværdi = unrounded hovedstol × kurs / 100
         # boligregner.dk computes kursværdi from the unrounded hovedstol,
         # not the rounded-to-1000 hovedstol, so kursværdi = provenu + udstedelse exactly.
-        kursvaerdi = raw_hovedstol * spec.kurs / _HUNDRED
+        kursvaerdi = raw_hovedstol * kurs / _HUNDRED
     if (
         spec.udstedelsesomkostninger_kr is not None
         and spec.udstedelsesomkostninger_kr > _ZERO
@@ -660,7 +682,7 @@ def _compute_component(
             if kontantlaan and obligationshovedstol != hovedstol
             else None
         ),
-        kurs=_HUNDRED if par_capped else spec.kurs,
+        kurs=_HUNDRED if par_capped else kurs,
         kursvaerdi=kursvaerdi,
         udstedelsesomkostninger=udstedelse,
         kontant=kontant,
@@ -725,7 +747,9 @@ class _FixedRateRedemption:
             [per_100.hovedstol, *(p.restgaeld for p in per_100.payments)],
             spec.payments_per_year,
         )
-        self._yield = self._bond.yield_at_issue(comp.kurs)
+        # The yield follows from the market kurs, without the kursfradrag
+        market_kurs = _HUNDRED if comp.par_capped else spec.kurs
+        self._yield = self._bond.yield_at_issue(market_kurs)
 
     def payoff(self, restgaeld: Decimal, shock: Decimal) -> _Payoff:
         """The payoff of a loan that still has a restgæld at the horizon."""
