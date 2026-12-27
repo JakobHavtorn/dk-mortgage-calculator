@@ -13,7 +13,6 @@ from boligregner.engine import (
     _annual_rate,
     _annuity_payment,
     _compute_component,
-    _daily_to_monthly,
     _hovedstol_for_provenu,
     _irr,
     _kurs_after_fradrag,
@@ -21,6 +20,7 @@ from boligregner.engine import (
     _TaxRule,
 )
 from boligregner.kurs import CallableBond
+from boligregner.loan_types import LOAN_RULES, _daily_to_monthly
 from boligregner.mcp_server import mcp
 from boligregner.models import (
     CalculatorInput,
@@ -628,7 +628,7 @@ class TestCitaCiborDestr:
 
     def test_reference_rate_forbidden_for_fixed(self):
         """model_validator raises if reference_rate is set for FIXED."""
-        with pytest.raises(ValueError, match="reference_rate is only for"):
+        with pytest.raises(ValueError, match="reference_rate is not for FIXED"):
             LoanSpec(
                 component=LoanComponent.REALKREDIT,
                 loan_type=LoanType.FIXED,
@@ -4356,7 +4356,7 @@ class TestStrictInput:
             ({"provenu_share": "0.5"}, "must sum to 1, not 0.5"),
             ({"provenu_share": "1.1"}, "must sum to 1, not 1.1"),
             ({"udstedelsesomkostninger_kr": "1000"}, "not both"),
-            ({"coupon_rate": "0.01"}, "coupon_rate is only for FIXED"),
+            ({"coupon_rate": "0.01"}, "coupon_rate is not for DESTR, only for FIXED"),
             ({"rate": "0.034"}, "rate is not for DESTR"),
             ({"margin": None}, "DESTR requires margin"),
             (
@@ -4368,6 +4368,30 @@ class TestStrictInput:
     def test_contradictory_loan(self, loan, message):
         with pytest.raises(ValueError, match=message):
             CalculatorInput.model_validate(self._data(**loan))
+
+    @pytest.mark.parametrize("loan_type", LoanType)
+    def test_fields_of_each_loan_type(self, loan_type):
+        """LOAN_RULES decides which fields a type needs, allows and rejects."""
+        values = {
+            "rate": "0.03",
+            "reference_rate": "0.03",
+            "margin": "0.002",
+            "fixed_monthly_ydelse": "12000",
+            "rate_fixed_until": "2028-10-01",
+            "coupon_rate": "0.02",
+            "indfrielseskurs": "99",
+        }
+        rules = LOAN_RULES[loan_type]
+        assert set(values) == set().union(*(r.fields for r in LOAN_RULES.values()))
+        loan = {"component": "realkredit", "loan_type": loan_type, "maturity_years": 30}
+        full = loan | {field: values[field] for field in rules.fields}
+        LoanSpec.model_validate(full)
+        for field in rules.required:
+            with pytest.raises(ValueError, match=f"requires {field}"):
+                LoanSpec.model_validate(full | {field: None})
+        for field in set(values) - rules.fields:
+            with pytest.raises(ValueError, match=f"{field} is not for"):
+                LoanSpec.model_validate(full | {field: values[field]})
 
     @pytest.mark.parametrize(
         "ejendomsvaerdi, is_valid", [(3125000, True), (3000000, False)]
@@ -4400,7 +4424,7 @@ class TestStrictInput:
     def test_indfrielseskurs_of_a_fixed_loan(self):
         data = self._data()
         data["alternatives"][2]["components"][0]["indfrielseskurs"] = "99"
-        with pytest.raises(ValueError, match="indfrielseskurs is calculated for FIXED"):
+        with pytest.raises(ValueError, match="indfrielseskurs is not for FIXED"):
             CalculatorInput.model_validate(data)
 
     @pytest.mark.parametrize(

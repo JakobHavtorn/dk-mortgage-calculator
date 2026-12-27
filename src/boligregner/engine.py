@@ -26,8 +26,8 @@ from decimal import ROUND_CEILING, Decimal, getcontext
 from typing import NamedTuple
 
 from .kurs import CallableBond
+from .loan_types import add_years
 from .models import (
-    REFERENCE_RATE_TYPES,
     TAX_NEDSLAG,
     TAX_NEDSLAG_LIMITS,
     AlternativeSummary,
@@ -47,8 +47,6 @@ _TWELVE = Decimal(12)
 _HUNDRED = Decimal(100)
 _ZERO = Decimal(0)
 _ONE = Decimal(1)
-_DAYS_360 = Decimal(360)
-_DAYS_365 = Decimal(365)
 _DAYS_PER_YEAR = Decimal("365.25")
 # Costs to redeem a FIXED loan, as on boligregner.dk: a fee per loan (kr.), and
 # kurtage as a fraction of the kursværdi of the obligationer that are bought.
@@ -230,57 +228,18 @@ def _effective_rate(spec: LoanSpec) -> Decimal:
 # ─── Rates ───────────────────────────────────────────────────────────
 
 
-def _daily_to_monthly(annual_rate: Decimal) -> Decimal:
-    """Convert a daily-compounded annual rate to a monthly equivalent.
-
-    Uses the approximation: monthly = (1 + annual/360)^30 - 1.
-    All arithmetic in Decimal for precision.
-    """
-    return (_ONE + annual_rate / Decimal(360)) ** 30 - _ONE
-
-
 def _annual_rate(spec: LoanSpec, shock: Decimal) -> Decimal:
-    """The nominal annual rate of a loan after a renteændring, without bidrag.
-
-    CITA is quoted for a year of 360 days, but the loan accrues over 365.
-    """
-    if spec.loan_type == LoanType.FIXED:
+    """The nominal annual rate of a loan after a renteændring, without bidrag."""
+    if spec.rules.fixed_rate:
         return spec.nominal_rate
-    if spec.loan_type not in REFERENCE_RATE_TYPES:
+    if spec.reference_rate is None:
         return spec.nominal_rate + shock
-    reference_rate = spec.reference_rate + shock
-    if spec.loan_type == LoanType.DESTR:
-        reference_rate = _daily_to_monthly(reference_rate) * _TWELVE
-    elif spec.loan_type == LoanType.CITA:
-        reference_rate = reference_rate * _DAYS_360 / _DAYS_365
-    return reference_rate + spec.margin
-
-
-# ─── When the rate changes ───────────────────────────────────────────
-
-_YEARS_AT_ONE_RATE = {LoanType.F1: 1, LoanType.F3: 3, LoanType.F5: 5, LoanType.T: 1}
-_MONTHS_BETWEEN_FIXINGS = {LoanType.CITA: 6, LoanType.CIBOR: 3}
-
-
-def _add_years(start: date, years: int) -> date:
-    """The anniversary of start; 1 March for 29 February in a common year."""
-    try:
-        return start.replace(year=start.year + years)
-    except ValueError:
-        return date(start.year + years, 3, 1)
+    return spec.rules.accrued_reference_rate(spec.reference_rate + shock) + spec.margin
 
 
 def _rate_fixed_until(spec: LoanSpec, start: date) -> date | None:
     """The date of the first rate change. None when no date applies."""
-    if spec.rate_fixed_until is not None:
-        return spec.rate_fixed_until
-    if spec.loan_type in _YEARS_AT_ONE_RATE:
-        return _add_years(start, _YEARS_AT_ONE_RATE[spec.loan_type])
-    if spec.loan_type in _MONTHS_BETWEEN_FIXINGS:
-        months = _MONTHS_BETWEEN_FIXINGS[spec.loan_type]
-        month = ((start.month - 1) // months + 1) * months + 1
-        return date(start.year + month // 12, month % 12, 1)
-    return None
+    return spec.rate_fixed_until or spec.rules.first_rate_change(start)
 
 
 def _payments_at_first_rate(spec: LoanSpec, start: date) -> int:
@@ -305,6 +264,13 @@ def _annuity_payment(
         return hovedstol / n
     pow_n = (Decimal(1) + monthly_rate) ** n
     return hovedstol * monthly_rate * pow_n / (pow_n - Decimal(1))
+
+
+def _fixed_payment(spec: LoanSpec) -> Decimal | None:
+    """The agreed T-lån payment per payment period. None for other loans."""
+    if spec.fixed_monthly_ydelse is None:
+        return None
+    return spec.fixed_monthly_ydelse * _TWELVE / Decimal(spec.payments_per_year)
 
 
 def _periods(spec: LoanSpec) -> int:
@@ -402,11 +368,7 @@ class _Schedule:
             + [_annual_rate(spec, shock)] * (n - before),
             ppy,
             interest_only_periods=spec.interest_only_years * ppy,
-            fixed_payment=(
-                spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
-                if spec.fixed_monthly_ydelse is not None
-                else None
-            ),
+            fixed_payment=_fixed_payment(spec),
         )
         bidragssats = _periodic_rate(spec.bidragssats, ppy)
         return cls(
@@ -449,16 +411,7 @@ def _is_kontantlaan(spec: LoanSpec) -> bool:
     coupon_rate set (deep-discount refinance) also uses the kontantlån path — the
     borrower amortizes on the cash received, not the bond face value.
     """
-    if spec.loan_type in (
-        LoanType.F1,
-        LoanType.F3,
-        LoanType.F5,
-        LoanType.T,
-        LoanType.CIBOR,
-        LoanType.DESTR,
-    ):
-        return True
-    return spec.loan_type == LoanType.FIXED and spec.coupon_rate is not None
+    return not spec.rules.obligationslaan or spec.coupon_rate is not None
 
 
 def _kurs_after_fradrag(spec: LoanSpec) -> Decimal:
@@ -468,10 +421,7 @@ def _kurs_after_fradrag(spec: LoanSpec) -> Decimal:
     includes the kursfradrag, no reference case shows one for CIBOR and DESTR, and
     a bank loan has none.
     """
-    if (
-        spec.loan_type not in (LoanType.FIXED, LoanType.CITA)
-        or spec.component != LoanComponent.REALKREDIT
-    ):
+    if not spec.rules.obligationslaan or spec.component != LoanComponent.REALKREDIT:
         return spec.kurs
     kurs = spec.kurs - _KURSFRADRAG
     if kurs <= _ZERO:
@@ -711,11 +661,10 @@ def _compute_component(
     schedule = _Schedule.of(spec, hovedstol)
 
     payment = _annuity_payment(hovedstol, r, n - io_months)
-    fixed_payment: Decimal | None = None
-    if spec.fixed_monthly_ydelse is not None:
+    fixed_payment = _fixed_payment(spec)
+    if fixed_payment is not None:
         # A T-lån must be paid off within maturity_years
-        agreed = spec.fixed_monthly_ydelse * _TWELVE / Decimal(ppy)
-        fixed_payment = payment = max(agreed, payment)
+        fixed_payment = payment = max(fixed_payment, payment)
     payment_with_afdrag: Decimal | None = None
     if io_months > 0:
         payment_with_afdrag = payment
@@ -827,7 +776,7 @@ def _redemption(
     spec: LoanSpec, comp: LoanComponentResult, horizon_years: int
 ) -> _FixedRateRedemption | _InputKursRedemption:
     """How the borrower redeems this loan. Build it once for all renteændringer."""
-    if spec.loan_type == LoanType.FIXED:
+    if spec.rules.fixed_rate:
         return _FixedRateRedemption(spec, comp, horizon_years)
     return _InputKursRedemption(spec.indfrielseskurs)
 
@@ -1026,7 +975,7 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
     horizon, periodeomkostning) is hidden inside.
     """
     horizon_years = input.horizon_years
-    horizon_date = _add_years(input.start_date, horizon_years) - timedelta(days=1)
+    horizon_date = add_years(input.start_date, horizon_years) - timedelta(days=1)
 
     tax = _TaxRule.from_input(input)
     alt_summaries: list[AlternativeSummary] = []

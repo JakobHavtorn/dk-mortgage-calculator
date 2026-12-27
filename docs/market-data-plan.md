@@ -1,7 +1,7 @@
 ---
 status: planning
 created_at: 2026-10-05
-last_updated: 2026-10-11
+last_updated: 2026-12-27
 ---
 
 # Implementation Plan: Live Market Data Integration
@@ -271,8 +271,8 @@ by fixation-period ranges (e.g. "Flekslån F3-F4" covers both F3 and F4 products
 
 **Prerequisite:** The `LoanType` enum currently has `F1`, `F3`, `F5` only. Mybanker.dk
 columns reference F2, F4, F6, F10 as distinct products. Before implementing this module,
-extend `LoanType` with `F2`, `F4`, `F6`, `F10` (code change in `models.py` + engine support
-for amortization/rate shocks). This is out of scope for this docs-only PR — tracked as a
+extend `LoanType` with `F2`, `F4`, `F6`, `F10` (one entry each in `LoanType` and
+`LOAN_RULES` in `loan_types.py`). This is out of scope for this docs-only PR — tracked as a
 follow-up. The normalization map below assumes the extended enum.
 
 ```python

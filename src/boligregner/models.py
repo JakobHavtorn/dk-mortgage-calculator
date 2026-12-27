@@ -21,20 +21,9 @@ from enum import Enum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-# ─── Loan-type taxonomy ──────────────────────────────────────────────
+from .loan_types import LOAN_RULES, LoanRules, LoanType, types_with
 
-
-class LoanType(str, Enum):
-    """Danish realkredit loan types (obligationslån vs rentetilpasningslån)."""
-
-    FIXED = "fixed"  # fast rente obligationslån (e.g. 4% obligation)
-    F3 = "f3"  # rentetilpasningslån, 3-årlig justering (F3)
-    F5 = "f5"  # rentetilpasningslån, 5-årlig justering (F5)
-    F1 = "f1"  # rentetilpasningslån, 1-årlig justering (F1)
-    T = "t"  # T-lån: fast ydelse, variabel løbetid (fixed payment, variable duration)
-    CITA = "cita"  # CITA-referencerente (short-period variable rate)
-    CIBOR = "cibor"  # CIBOR-referencerente (being phased out, replaced by DESTR)
-    DESTR = "destr"  # DESTR (compounded overnight rate, replacing CIBOR)
+# ─── Loan parts, property and tax ────────────────────────────────────
 
 
 class LoanComponent(str, Enum):
@@ -83,15 +72,8 @@ TAX_NEDSLAG_LIMITS: dict[TaxDeduction, Decimal | None] = {
     TaxDeduction.FLAT: None,
 }
 
-# Loans whose rate is a market reference rate plus a fixed margin.
-REFERENCE_RATE_TYPES = frozenset({LoanType.CITA, LoanType.CIBOR, LoanType.DESTR})
-
 # Shares can come from binary floats, so their sum can miss 1 by a rounding error.
 PROVENU_SHARE_TOLERANCE = Decimal("1e-9")
-
-# A T-lån runs at most 30 years, plus the part-period before the first regular
-# payment. boligregner.dk includes that part-period: 30 years there is up to 31.
-T_LOAN_MAX_MATURITY_YEARS = 31
 
 # ─── Inputs ──────────────────────────────────────────────────────────
 
@@ -111,7 +93,7 @@ class LoanSpec(_StrictInput):
 
     For an obligationslån: set rate to the coupon (0.04 for a 4% obligation) and
     kurs to the current price (e.g. 94.52).
-    For a flexlån (F1/F3/F5): set rate; kurs is normally 100 (par).
+    For a flexlån (F1, F3 and so on): set rate; kurs is normally 100 (par).
     For CITA/CIBOR/DESTR: set reference_rate and margin instead of rate.
 
     The engine derives hovedstol from the provenu.
@@ -122,9 +104,8 @@ class LoanSpec(_StrictInput):
     rate: Decimal | None = Field(
         default=None,
         description="Nominal annual interest rate as a fraction: 0.04 = 4%. "
-        "For FIXED and F1/F3/F5/T loans this is the coupon/nominal rate. "
-        "Required for these loans; forbidden for CITA/CIBOR/DESTR, which have "
-        "reference_rate and margin instead.",
+        "Required, except for CITA/CIBOR/DESTR: they have reference_rate and "
+        "margin instead, and rate is forbidden.",
     )
     kurs: Decimal = Field(
         default=Decimal(100),
@@ -201,9 +182,10 @@ class LoanSpec(_StrictInput):
         default=None,
         description="The date of the first refinancing or rate change, e.g. 2031-01-01 "
         "for an F5 that is refinanced in January 2031. A renteændring starts there. "
-        "Default: 1, 3 or 5 years after start_date for F1/F3/F5, 1 year for T, the next "
-        "1 January or 1 July for CITA, and the next quarter for CIBOR. Not for FIXED "
-        "(the rate never changes) or DESTR (it changes every day).",
+        "Default: for a flexlån the years in its name after start_date (F3: 3), for T "
+        "1 year, for CITA the next 1 January or 1 July, and for CIBOR the next "
+        "quarter. Not for FIXED (the rate never changes) or DESTR (it changes every "
+        "day).",
     )
     par_cap: bool = Field(
         default=False,
@@ -253,58 +235,47 @@ class LoanSpec(_StrictInput):
     def validate_loan_constraints(self) -> LoanSpec:
         if Decimal(self.interest_only_years) >= self.maturity_years:
             raise ValueError("interest_only_years must be less than maturity_years")
-        if self.loan_type == LoanType.T and self.fixed_monthly_ydelse is None:
-            raise ValueError("T-lån requires fixed_monthly_ydelse")
-        if self.loan_type != LoanType.T and self.fixed_monthly_ydelse is not None:
-            raise ValueError("fixed_monthly_ydelse is only for T-lån")
-        if (
-            self.loan_type == LoanType.T
-            and self.maturity_years > T_LOAN_MAX_MATURITY_YEARS
-        ):
-            raise ValueError(
-                f"maturity_years of a T-lån must be at most {T_LOAN_MAX_MATURITY_YEARS}"
-            )
-        if self.loan_type == LoanType.FIXED:
-            if self.indfrielseskurs != 100:
-                raise ValueError(
-                    "indfrielseskurs is calculated for FIXED: do not set it"
-                )
-        elif self.coupon_rate is not None:
-            raise ValueError("coupon_rate is only for FIXED")
-        if (
-            self.loan_type in (LoanType.FIXED, LoanType.DESTR)
-            and self.rate_fixed_until is not None
-        ):
-            raise ValueError("rate_fixed_until is not for FIXED or DESTR")
         if self.udstedelsesomkostninger_kr is not None and (
             self.udstedelsesomkostninger_pct != 0
         ):
             raise ValueError(
                 "set udstedelsesomkostninger_pct or udstedelsesomkostninger_kr, not both"
             )
-        name = self.loan_type.value.upper()
-        if self.loan_type in REFERENCE_RATE_TYPES:
-            if self.reference_rate is None:
-                raise ValueError(f"{name} requires reference_rate")
-            if self.margin is None:
-                raise ValueError(f"{name} requires margin")
-            if self.rate is not None:
-                raise ValueError(
-                    f"rate is not for {name}: set reference_rate and margin"
-                )
-        else:
-            if self.rate is None:
-                raise ValueError(f"{name} requires rate")
-            if self.reference_rate is not None:
-                raise ValueError("reference_rate is only for CITA/CIBOR/DESTR")
-            if self.margin is not None:
-                raise ValueError("margin is only for CITA/CIBOR/DESTR")
         return self
+
+    @model_validator(mode="after")
+    def follows_the_rules_of_its_type(self) -> LoanSpec:
+        """Check the fields that depend on loan_type against LOAN_RULES.
+
+        A field with its default value counts as not set, so a dumped loan is valid.
+        """
+        name = self.loan_type.value.upper()
+        missing = [f for f in self.rules.required if getattr(self, f) is None]
+        if missing:
+            raise ValueError(f"{name} requires {' and '.join(missing)}")
+        for field, info in type(self).model_fields.items():
+            types = types_with(field)
+            if (
+                types
+                and self.loan_type not in types
+                and getattr(self, field) != info.default
+            ):
+                names = "/".join(t.value.upper() for t in types)
+                raise ValueError(f"{field} is not for {name}, only for {names}")
+        limit = self.rules.max_maturity_years
+        if limit is not None and self.maturity_years > limit:
+            raise ValueError(f"maturity_years of a {name}-lån must be at most {limit}")
+        return self
+
+    @property
+    def rules(self) -> LoanRules:
+        """The rules of the loan type."""
+        return LOAN_RULES[self.loan_type]
 
     @property
     def nominal_rate(self) -> Decimal:
         """Nominal annual rate without bidrag: rate, or reference_rate + margin."""
-        if self.loan_type in REFERENCE_RATE_TYPES:
+        if self.reference_rate is not None:
             return self.reference_rate + self.margin
         return self.rate
 
