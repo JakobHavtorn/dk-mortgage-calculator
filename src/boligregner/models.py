@@ -215,7 +215,7 @@ class LoanSpec(_StrictInput):
         default=None,
         description="Only for a FIXED kontantlån: the coupon of the bonds behind it, "
         "as an annual fraction. `rate` is then the rate of the kontantlån and sets "
-        "the ydelse; coupon_rate sets the indfrielseskurs. Leave it empty for an "
+        "the ydelse; coupon_rate sets the obligationsrestgæld and its kurs. Leave it empty for an "
         "obligationslån, where `rate` is the coupon.",
     )
 
@@ -479,8 +479,10 @@ class ScenarioRow(BaseModel):
     afdrag_total: Decimal  # total principal paid over period
     ydelse_total_after_tax: Decimal  # rente and bidrag + afdrag
     restgaeld: Decimal  # remaining debt at horizon
-    indfrielseskurs: Decimal  # at the horizon, weighted average of the loans
-    indfrielse: Decimal
+    indfrielseskurs: Decimal  # indfrielse in percent of restgaeld
+    # Gebyr and kurtage of FIXED loans, and tax on the kursgevinst of a kontantlån
+    indfrielsesomkostninger_after_tax: Decimal
+    indfrielse: Decimal  # with indfrielsesomkostninger_after_tax
     periodeomkostning: Decimal  # ydelse_total_after_tax + indfrielse − provenu
 
 

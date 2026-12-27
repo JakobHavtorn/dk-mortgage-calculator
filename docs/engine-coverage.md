@@ -1,7 +1,7 @@
 ---
 status: active
 created_at: 2026-10-11
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 # Engine Coverage
@@ -54,7 +54,10 @@ mortgage system; this document tracks the engine's scope.
 | DESTR daily compounding | `_daily_to_monthly()` conversion | ✅ Implemented |
 | CITA day count | `_annual_rate()` — 360-day to 365-day year | ✅ Implemented |
 | Date of the first refinancing or fixing | `rate_fixed_until` on `LoanSpec`, with a default per loan type | ✅ Implemented |
-| Bond price at redemption | `_bond_price_with_option()` — pull-to-par model | ✅ Implemented |
+| Kurs of a fixed-rate loan at the horizon | `CallableBond` in `kurs.py` — callable at kurs 100, one model for every renteændring | ✅ Implemented |
+| Redemption of a fixed-rate kontantlån | `_FixedRateRedemption` — obligationsrestgæld × kurs | ✅ Implemented |
+| Tax on the kursgevinst of a fixed-rate kontantlån | `_TaxRule.tax_on_gain()` | ✅ Implemented |
+| Redemption costs of fixed-rate loans | `_FixedRateRedemption` — 1,000 kr. per loan + 0.2% kurtage when the obligationer are bought | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
 | Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
 | Custom redemption price | `indfrielseskurs` on `LoanSpec`, not for FIXED | ✅ Implemented |
@@ -68,7 +71,13 @@ Some assumptions that boligregner.dk hardcodes are parameterized in this engine:
 | Horizon duration | Fixed 5 years | `horizon_years` on `CalculatorInput` (default 5) |
 | Rate shock scenarios | −1%, 0%, +2% | `rate_shocks` on `CalculatorInput` (default −2%, 0%, +2%) |
 | Tax rate | Fixed 33.6% of interest + bidrag; the reference data implies no yearly limit | `tax_rate` on `CalculatorInput` (default 0.336) up to the yearly limit, 8 points less above it |
-| Redemption price model | Scanrate OAS model | Pull-to-par `_bond_price_with_option()` capped at par + premium |
+| Redemption price model | Scanrate OAS model with the market curve | Callable obligation on a Ho-Lee lattice with a flat curve and a volatility of 0.7 percentage points per year (`kurs.py`) |
+
+### Redemption of a fixed-rate loan
+
+`indfrielse` and `indfrielseskurs` include omkostninger, as on boligregner.dk. `indfrielseskurs` is in percent of the restgæld, so it can be above 100: for a kontantlån the obligationsrestgæld is larger than the kontantrestgæld. The kurs of the obligation itself is at most 100. `indfrielsesomkostninger_after_tax` is the gebyr, the kurtage and the tax on the kursgevinst.
+
+The gain on a kontantlån is the kontantrestgæld minus the price of the obligationer. It is capital income ([kursgevinstloven § 22, stk. 3, in the guidance of the tax authority](https://info.skat.dk/data.aspx?oid=2347459)), so the engine subtracts it from the interest + bidrag of the last year. A gain above them is taxed at `tax_rate`. The real rate for positive capital income can be higher.
 
 ### Yearly limit for the tax deduction
 
@@ -103,11 +112,12 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 | **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. No live market data fetching. See `docs/market-data-plan.md`. |
 | **Two-layer financing** (tolagsbelåning) | Historical (2013–2014). RO bonds are no longer used. The engine supports multi-component loans but does not model the SDO/RO split specifically. |
 | **Friværdi** (equity) | The guide computes equity as property value − remaining debt. The engine reports `restgæld` (remaining debt) but does not take property value as input for equity calculation (only for LTV split). |
-| **Capital gains tax on cash loans** | boligregner.dk taxes the gain when a cash loan is redeemed below issue price (typically after a rate rise). The engine does not add this tax to the redemption amount. |
-| **OAS-based bond pricing** | boligregner.dk uses Scanrate's OAS model with daily-updated market prices. The engine uses a closed-form bond pricing model (`_bond_price`, `_bond_price_with_option`). |
+| **Exemption from tax on a kursgevinst** | A seller or buyer who redeems a kontantlån from 6 months before to 6 months after a property transfer pays no tax on the gain. The engine always adds the tax, as boligregner.dk does. |
+| **Market curve and volatility** | `kurs.py` uses a flat curve and a fixed volatility. boligregner.dk uses market data of the day. |
+| **Redemption costs of other loans** | The engine adds none for F1/F3/F5, T, CITA, CIBOR and DESTR. We have no reference values for them. |
 | **Locking effects** (indlåsningseffekter) | When few bonds of a type are issued, investors may buy them all and charge a premium at redemption. The engine assumes fair pricing. |
 | **Property value at horizon** | boligregner.dk projects property value at the horizon date (start price × assumed change). The engine does not project property value. |
-| **Differencerente** | At par-100 redemption, a difference rate is paid. The engine's `_bond_price_with_option` caps at par + premium but does not model the difference rate explicitly. |
+| **Differencerente** | At par-100 redemption, a difference rate is paid. The engine does not add it. In the reference cases it is at most 891 kr. of 5.3 million (0.02%). |
 
 ## See also
 

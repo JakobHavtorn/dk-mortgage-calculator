@@ -12,6 +12,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
+- `kurs.py` — The kurs of a callable fixed-rate obligation after a renteændring. The only place with a price model
 - `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `templates/results.html` — Single-page frontend (inline CSS/JS, no build step)
@@ -37,7 +38,7 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 ### Loan types
 
-- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
+- `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect the redemption price, not amortization. `_FixedRateRedemption` in `engine.py` redeems it through its obligationsrestgæld × the kurs from `kurs.py`, plus omkostninger, and for a kontantlån plus tax on the kursgevinst.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. A rate shock changes the rate and the payment from the first refinancing (`rate_fixed_until`), redemption at par.
 - `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
 - `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. They start at the next 1 January or 1 July without a `rate_fixed_until`. `_annual_rate()` converts the reference rate from a 360-day to a 365-day year. The first ydelse uses the quoted rate, as on boligregner.dk.

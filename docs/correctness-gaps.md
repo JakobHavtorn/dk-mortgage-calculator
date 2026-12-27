@@ -10,11 +10,11 @@ This document is the single source of truth for measured numeric
 deviations between the engine and boligregner.dk reference data.
 GitHub issue #26 has been closed in favour of this document.
 
-## Current state (main, post-PR #37)
+## Current state
 
-32 reference cases, 500 tests collected (295 passed, 205 skipped).
-All three identified gaps have been addressed. No actionable gaps
-remain — all deviations are within the 0.5 pp absolute test tolerance.
+35 reference cases. All ÅOP deviations are within the 0.5 pp absolute test
+tolerance. Three cases have the indfrielse, see
+[Kurs of fixed-rate loans](#kurs-of-fixed-rate-loans-62).
 
 Run the report:
 
@@ -130,6 +130,79 @@ average (−0.44% with the step) and ÅOP by at most 0.02 pp (0.04 pp).
 
 ---
 
+## Kurs of fixed-rate loans (#62)
+
+Three loans from 27 December 2026 have the indfrielseskurs, the indfrielse and
+the periodeomkostning at −2%, 0% and +2%. The pages also show the omkostninger,
+so we can separate them from the kurs.
+
+### What the pages show
+
+- **The kurs is at most 100.** At −2% the indfrielse without omkostninger is
+  exactly the obligationsrestgæld for all three loans. The old cap of 100.5 was wrong.
+- **A kontantlån is redeemed through its obligationsrestgæld.** The 4%
+  kontantlån and the 4% obligationslån have the same kurs of the obligation:
+  100, 97.05 and 84.07.
+- **Omkostninger are 1,000 kr. + 0.2% of the kursværdi** when the obligationer are
+  bought. This fits all values without tax to 1 kr. At kurs 100 the site adds
+  1,000 kr. and 565 to 891 kr. more, probably differencerente. The engine omits that part.
+- **A kontantlån pays tax on the kursgevinst.** At +2% its omkostninger are
+  225,600 kr. higher. The law gives 33.6% of (kontantrestgæld − price of the
+  obligationer) = 219,500 kr. We cannot explain the other 6,200 kr. (0.13% of the indfrielse).
+- **The full renteændring applies.** The site says that short and long rates move
+  by the same number of percentage points. The old factor of 95% had no source.
+
+### The model
+
+`kurs.py` prices the obligation as an annuity that the borrower can redeem at
+kurs 100 at each payment. The yield follows from the kurs at issue. It stays the
+same at 0%, and the renteændring moves it. A price without the option fits badly:
+the option has a high value near kurs 100, and loses it when the rate rises.
+
+| Kurs of the obligation, without omkostninger | 4%, 30 years: 0% | +2% | 3%, 20 years: 0% | +2% |
+|---|---|---|---|---|
+| boligregner.dk | 97.05 | 84.07 | 94.06 | 83.44 |
+| Volatility 0 (only the cap) | −0.50 | −4.92 | −0.47 | −1.60 |
+| Volatility 0.6 | −0.11 | −0.81 | −0.17 | −0.52 |
+| **Volatility 0.7 (engine)** | −0.11 | −0.11 | −0.10 | −0.16 |
+| Volatility 0.8 | −0.04 | +0.59 | −0.04 | +0.19 |
+
+The volatility, in percentage points per year, is the only fitted number. The
+best fit to the four values is 0.72. We use 0.7, because the data do not support
+more digits. Each loan alone gives almost the same value (0.72 and 0.75 at +2%), so one
+loan predicts the other. The three loans are from one day, and the two 4% loans
+have the same obligation. Thus only four values test the model.
+
+### Deviations
+
+| Case | Renteændring | Indfrielseskurs | Indfrielse | Periodeomkostning |
+|---|---|---|---|---|
+| dec2026_fast4_30 | −2% | −0.02 | −0.10% | −0.59% |
+| | 0% | −0.10 | −0.19% | −1.11% |
+| | +2% | −0.11 | −0.21% | −3.04% |
+| dec2026_fast3_20 | −2% | −0.01 | −0.10% | −0.59% |
+| | 0% | −0.10 | −0.19% | −1.16% |
+| | +2% | −0.16 | −0.27% | −2.93% |
+| dec2026_kontant4_30 | −2% | −0.13 | −0.11% | −0.53% |
+| | 0% | −0.22 | −0.20% | −1.05% |
+| | +2% | −0.25 | −0.27% | −2.25% |
+
+Before this model, the largest deviations were 11.8 points of kurs and 105% of the
+periodeomkostning (the kontantlån at +2%). For the obligationslån they were 4.2
+points and 42%.
+
+About half of the rest comes from the kursfradrag, see [category 4](#4-fixed-rate-obligationshovedstol-kursfradrag).
+
+### Data that would test the model
+
+- The same loans on a day with another rate level or volatility.
+- A loan with kurs above 100, one with a deep discount (1% or 2%), and one with
+  afdragsfrihed. The model covers them, but no reference value tests them.
+- Other renteændringer, such as −1% and +1%.
+- A second kontantlån, to find the rule for the tax.
+
+---
+
 ## Priority
 
 All three originally identified gaps have been addressed (PRs #35,
@@ -189,7 +262,7 @@ shape, so any rate-path timing difference has a larger effect on the
 separate root cause, but it identifies afdragsfrihed cases as
 higher-sensitivity to rate-path fixes.
 
-### 4. Fixed-rate obligationshovedstol rounding
+### 4. Fixed-rate obligationshovedstol: kursfradrag
 
 | Cases | Metric | Dev |
 |---|---|---|
@@ -197,11 +270,13 @@ higher-sensitivity to rate-path fixes.
 | fixed_5pct_*_afr (3 cases) | Hovedstol | −3,000 to −12,000 (−0.08% to −0.10%) |
 | fixed_5pct_premium | Hovedstol | −2,000 (−0.08%) |
 
-Every FIXED obligationslån case shows a small negative hovedstol
-bias — the engine rounds down where boligregner.dk rounds differently.
-This is a `round_up_1000` vs boligregner.dk rounding difference in the
-obligationshovedstol derivation (`provenu / (kurs/100 − issue_costs)`).
-All within 0.10% — rounding noise, not a model difference.
+| dec2026_fast4_30, dec2026_fast3_20 | Hovedstol | −5,000 and −6,000 (−0.09% and −0.10%) |
+
+Every FIXED obligationslån case has a hovedstol that is too low. This is not
+rounding: boligregner.dk pays out the kurs minus 0.10. The pages of December 2026
+show it. Kursværdi / obligationshovedstol is 95.94 at a kurs of 96.04, and 91.73
+at 91.83; the comparison page shows the same values as "Gns.kurs". The engine has
+no kursfradrag, so its hovedstol, restgæld and indfrielse are about 0.1% too low.
 
 ### Sub-0.5% residuals
 
