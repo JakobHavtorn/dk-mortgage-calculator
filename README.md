@@ -53,13 +53,7 @@ Alternatively: `uv sync --extra dev && pre-commit install`.
 from decimal import Decimal
 from datetime import date
 from boligregner import calculate, PRESETS
-from boligregner.models import (
-    CalculatorInput,
-    FinancingAlternative,
-    LoanSpec,
-    LoanType,
-    LoanComponent,
-)
+from boligregner.models import CalculatorInput, FinancingAlternative, LoanSpec, LoanType, LoanComponent
 
 # Use the default preset (matches boligregner.dk sample)
 result = calculate(PRESETS["default"])
@@ -119,6 +113,7 @@ Then open `http://127.0.0.1:8000/` or `http://127.0.0.1:8000/resultater/beregnin
 | `POST` | `/api/calculate` | Accepts a `CalculatorInput` JSON body, returns `CalculatorResult` JSON, with a yearly table for each alternative |
 | `GET` | `/api/presets` | Returns all available presets |
 | `GET` | `/api/presets/{name}` | Returns a named preset as `CalculatorInput` JSON |
+| `GET` | `/api/market-preset` | Returns the default preset with today's market terms, and the source, date and status of each term. Optional: `institute` (`jyske`, `nordea`, `nykredit`, `rd`) and `ltv` (at most 0.8) |
 
 Example:
 ```bash
@@ -126,6 +121,10 @@ curl -X POST http://127.0.0.1:8000/api/calculate \
   -H "Content-Type: application/json" \
   -d "$(curl -s http://127.0.0.1:8000/api/presets/default)"
 ```
+
+The market preset reads four public web pages at the first request, and again after 6 hours. A
+source that fails does not stop it: the terms of that source then have the status `stale` or
+`default`. See [`docs/market-data-sources.md`](docs/market-data-sources.md).
 
 ### As an MCP tool
 
@@ -135,7 +134,7 @@ The calculator is also exposed as an MCP (Model Context Protocol) tool for AI ag
 uv run python -m boligregner.mcp_cli
 ```
 
-This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Set `include_years` to get the yearly table. Agents can use it to compute mortgage comparisons programmatically.
+This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Set `include_years` to get the yearly table. Agents can use it to compute mortgage comparisons programmatically. The tool `get_market_preset` returns the default preset with today's market terms.
 
 ### Running tests
 

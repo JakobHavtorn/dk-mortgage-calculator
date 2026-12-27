@@ -1,608 +1,362 @@
-"""Market data layer tests — fixture-based parser tests (no live network).
+"""Tests of the market data. They run offline, on excerpts of the pages.
 
-Each test class loads a saved HTML/CSV/XLSX fixture from tests/fixtures/ and
-exercises the pure ``_parse_*`` function.  No HTTP requests are made.
+The files in tests/fixtures/ are from 27 December 2026. They have the tables and
+headings of the pages, without scripts and attributes.
 """
 
-from datetime import UTC, datetime
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
-from boligregner.market_data import (
-    BidragssatsEntry,
-    BidragssatsKey,
-    DSTRates,
+from boligregner import http_server, market_sources, mcp_server
+from boligregner.engine import calculate
+from boligregner.market_data import MarketData, TermStatus
+from boligregner.market_sources import (
+    SOURCES,
     Institute,
-    LTVBand,
-    MarketRates,
-    NominalRates,
-    NordeaBondPrices,
-    ReferenceRates,
-    _parse_danish_decimal,
-    _parse_destr_rate,
-    _parse_dst_dnrnuri,
-    _parse_ecb_bank_rate,
-    _parse_finansdanmark_xlsx,
-    _parse_finansdanmark_xlsx_url,
-    _parse_jyske_reference_rates,
-    _parse_mybanker_bidragssatser,
-    _parse_nordea_bond_prices,
-    _parse_rd_nominal_rates,
-    build_preset_from_market,
-    lookup_bidragssats,
+    MarketQuery,
+    Obligation,
+    average_bidragssats,
+    parse_bidragssatser,
+    parse_destr,
+    parse_f1,
+    parse_obligation,
 )
+from boligregner.models import CalculatorInput, CalculatorResult, LoanType
+from boligregner.presets import DEFAULT_TERMS
 
-_FIXTURES = Path(__file__).parent / "fixtures"
+FIXTURES = Path(__file__).parent / "fixtures"
+DESTR, F1, OBLIGATION, BIDRAG = SOURCES
 
 
-def _load_fixture(name: str) -> str:
-    return (_FIXTURES / name).read_text(encoding="utf-8-sig")
+def _read(name: str) -> str:
+    return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def _load_fixture_bytes(name: str) -> bytes:
-    return (_FIXTURES / name).read_bytes()
+READINGS = {
+    DESTR: lambda: parse_destr(_read("dst_destr.csv")),
+    F1: lambda: parse_f1(_read("rd_flexlaan_k.html")),
+    OBLIGATION: lambda: parse_obligation(_read("nordea_obligationslaan.html")),
+    BIDRAG: lambda: parse_bidragssatser(_read("mybanker_bidragssatser.html")),
+}
 
 
-# ─── Danish decimal helper ───────────────────────────────────────────
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    def urlopen(request, **_):
+        raise AssertionError(f"a test opened {request.full_url}")
 
+    monkeypatch.setattr(market_sources, "urlopen", urlopen)
 
-class TestParseDanishDecimal:
-    def test_basic_comma(self):
-        assert _parse_danish_decimal("2,0480") == Decimal("2.0480")
 
-    def test_with_percent(self):
-        assert _parse_danish_decimal("0,5625%") == Decimal("0.5625")
+# ─── Parsers ─────────────────────────────────────────────────────────
 
-    def test_kurs_value(self):
-        assert _parse_danish_decimal("93,48") == Decimal("93.48")
 
-    def test_empty(self):
-        assert _parse_danish_decimal("") is None
+class TestParseDestr:
+    def test_newest_day_with_a_rate(self):
+        reading = parse_destr(_read("dst_destr.csv"))
+        assert reading.data == Decimal("0.02255")
+        assert reading.as_of == date(2026, 12, 21)  # 22 December is '..'
 
-    def test_dash(self):
-        assert _parse_danish_decimal("-") is None
-
-    def test_double_dot(self):
-        assert _parse_danish_decimal("..") is None
-
-    def test_bom(self):
-        assert _parse_danish_decimal("\ufeff3,899") == Decimal("3.899")
-
-    def test_none(self):
-        assert _parse_danish_decimal(None) is None  # type: ignore[arg-type]
-
-    def test_unicode_dash(self):
-        assert _parse_danish_decimal("−") is None
-
-
-# ─── DST DNRNURI parser ──────────────────────────────────────────────
-
-
-class TestDstDnrnuriParser:
-    def test_parse_fixture(self):
-        csv = _load_fixture("dst_dnrnuri.csv")
-        rates = _parse_dst_dnrnuri(csv)
-        assert isinstance(rates, DSTRates)
-        assert rates.f3_effective == Decimal("3.899") / Decimal(100)
-        assert rates.f5_effective == Decimal("3.829") / Decimal(100)
-        assert rates.fixed_effective == Decimal("4.818") / Decimal(100)
-        assert rates.f3_bidrag_avg == Decimal("0.983") / Decimal(100)
-        assert rates.f5_bidrag_avg == Decimal("0.771") / Decimal(100)
-        assert rates.fixed_bidrag_avg == Decimal("0.658") / Decimal(100)
-
-
-# ─── ECB bank rate parser ────────────────────────────────────────────
-
-
-class TestEcbBankRateParser:
-    def test_parse_fixture(self):
-        csv = _load_fixture("ecb_bank_rate.csv")
-        rate = _parse_ecb_bank_rate(csv)
-        assert rate == Decimal("4.03") / Decimal(100)
-        assert rate == Decimal("0.0403")
-
-
-# ─── Mybanker.dk bidragssatser parser ────────────────────────────────
-
-
-class TestMybankerBidragssatserParser:
-    def test_parse_fixture(self):
-        html = _load_fixture("mybanker_bidragssatser.html")
-        entries = _parse_mybanker_bidragssatser(html)
-        assert len(entries) > 0
-        # All entries should have valid fields
-        for e in entries:
-            assert isinstance(e, BidragssatsEntry)
-            assert e.institute in list(Institute)
-            assert e.ltv_band in list(LTVBand)
-            assert e.bidragssats > 0
-
-    def test_jyske_fixed_zero_to_40(self):
-        html = _load_fixture("mybanker_bidragssatser.html")
-        entries = _parse_mybanker_bidragssatser(html)
-        jyske_fixed = [
-            e
-            for e in entries
-            if e.institute == Institute.JYSKE
-            and e.loan_type.value == "fixed"
-            and e.ltv_band == LTVBand.ZERO_TO_40
-            and not e.afdragsfrihed
-        ]
-        assert len(jyske_fixed) == 1
-        assert jyske_fixed[0].bidragssats == Decimal("0.2250") / Decimal(100)
-
-    def test_nykredit_f3_zero_to_40(self):
-        html = _load_fixture("mybanker_bidragssatser.html")
-        entries = _parse_mybanker_bidragssatser(html)
-        nykredit_f3 = [
-            e
-            for e in entries
-            if e.institute == Institute.NYKREDIT
-            and e.loan_type.value == "f3"
-            and e.ltv_band == LTVBand.ZERO_TO_40
-            and not e.afdragsfrihed
-        ]
-        assert len(nykredit_f3) == 1
-        assert nykredit_f3[0].bidragssats == Decimal("0.7000") / Decimal(100)
-
-    def test_rd_fixed_over_60_uden_afdrag(self):
-        html = _load_fixture("mybanker_bidragssatser.html")
-        entries = _parse_mybanker_bidragssatser(html)
-        rd_fixed = [
-            e
-            for e in entries
-            if e.institute == Institute.RD
-            and e.loan_type.value == "fixed"
-            and e.ltv_band == LTVBand.OVER_60
-            and e.afdragsfrihed
-        ]
-        assert len(rd_fixed) == 1
-        assert rd_fixed[0].bidragssats == Decimal("1.8120") / Decimal(100)
-
-    def test_nordea_f5_kort_rente(self):
-        """Nordea's 'Flekslån F5 & Kort Rente' column maps to F5."""
-        html = _load_fixture("mybanker_bidragssatser.html")
-        entries = _parse_mybanker_bidragssatser(html)
-        nordea_f5 = [
-            e
-            for e in entries
-            if e.institute == Institute.NORDEA
-            and e.loan_type.value == "f5"
-            and e.ltv_band == LTVBand.ZERO_TO_40
-            and not e.afdragsfrihed
-        ]
-        assert len(nordea_f5) == 1
-        assert nordea_f5[0].bidragssats == Decimal("0.4000") / Decimal(100)
-
-    def test_all_four_institutes_present(self):
-        html = _load_fixture("mybanker_bidragssatser.html")
-        entries = _parse_mybanker_bidragssatser(html)
-        institutes = {e.institute for e in entries}
-        assert Institute.JYSKE in institutes
-        assert Institute.NYKREDIT in institutes
-        assert Institute.NORDEA in institutes
-        assert Institute.RD in institutes
-
-    def test_fetch_raises_on_empty_parse(self):
-        """An empty parse (layout change) must raise, not cache success."""
-        from boligregner.market_data import _fetch_mybanker_bidragssatser
-
-        with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(
-                "boligregner.market_data._http_get",
-                lambda _: "<html><body></body></html>",
-            )
-            mp.setattr(
-                "boligregner.market_data._parse_mybanker_bidragssatser",
-                lambda _: [],
-            )
-            with pytest.raises(ValueError, match="no bidragssats entries"):
-                _fetch_mybanker_bidragssatser()
-
-    def test_parse_raises_on_layout_change_html(self):
-        """HTML with no recognizable tables yields no entries (the raise
-        happens in the _fetch_ wrapper, not the parser)."""
-        entries = _parse_mybanker_bidragssatser("<html><body>no tables</body></html>")
-        assert entries == []
-
-
-# ─── RD.dk nominal rates parser ─────────────────────────────────────
-
-
-class TestRdNominalRatesParser:
-    def test_parse_fixture(self):
-        html = _load_fixture("rd_nominal_rates.html")
-        rates = _parse_rd_nominal_rates(html)
-        assert isinstance(rates, NominalRates)
-        assert rates.f1 == Decimal("2.27") / Decimal(100)
-        assert rates.f3 == Decimal("2.39") / Decimal(100)
-        assert rates.f5 == Decimal("2.66") / Decimal(100)
-
-    def test_f2_and_f4_captured(self):
-        """F2 and F4 are stored even though they have no LoanType enum."""
-        html = _load_fixture("rd_nominal_rates.html")
-        rates = _parse_rd_nominal_rates(html)
-        assert rates.f2 == Decimal("2.35") / Decimal(100)
-        assert rates.f4 == Decimal("2.53") / Decimal(100)
-
-    def test_f10_captured(self):
-        html = _load_fixture("rd_nominal_rates.html")
-        rates = _parse_rd_nominal_rates(html)
-        assert rates.f10 == Decimal("3.19") / Decimal(100)
-
-
-# ─── Nordea bond prices parser ───────────────────────────────────────
-
-
-class TestNordeaBondPricesParser:
-    def test_parse_fixture(self):
-        html = _load_fixture("nordea_bond_prices.html")
-        result = _parse_nordea_bond_prices(html)
-        assert isinstance(result, NordeaBondPrices)
-        assert result.fixed_coupon == Decimal("4.00") / Decimal(100)
-        assert result.fixed_kurs == Decimal("93.48")
-        assert result.f3_kontantrente == Decimal("3.32") / Decimal(100)
-        assert result.f5_kontantrente == Decimal("3.52") / Decimal(100)
-
-    def test_excludes_frihed_variants(self):
-        html = _load_fixture("nordea_bond_prices.html")
-        result = _parse_nordea_bond_prices(html)
-        # The 30-yr Frihed10 row has coupon 5,00% and kurs 99,38
-        # Make sure we got the standard 30-yr obligation, not the Frihed variant
-        assert result.fixed_coupon == Decimal("0.04")
-        assert result.fixed_kurs == Decimal("93.48")
-
-
-# ─── Finans Danmark parser ───────────────────────────────────────────
-
-
-class TestFinansdanmarkParser:
-    def test_parse_xlsx_url(self):
-        html = _load_fixture("finansdanmark_obligationsrente.html")
-        url = _parse_finansdanmark_xlsx_url(html)
-        assert url is not None
-        assert url.endswith(".xlsx")
-        assert "finansdanmark.dk" in url
-
-    def test_parse_xlsx(self):
-        xlsx_bytes = _load_fixture_bytes("finansdanmark_obligationsrente.xlsx")
-        rate = _parse_finansdanmark_xlsx(xlsx_bytes)
-        # Sheet2 most recent week: Lang rente ≈ 4.49%
-        assert rate is not None
-        assert Decimal("0.04") < rate < Decimal("0.05")
-
-
-# ─── Jyske reference rates parser ────────────────────────────────────
-
-
-class TestJyskeReferenceRatesParser:
-    def test_parse_fixture(self):
-        html = _load_fixture("jyske_reference_rates.html")
-        rates = _parse_jyske_reference_rates(html)
-        assert isinstance(rates, ReferenceRates)
-        assert rates.cibor_3m == Decimal("2.2700") / Decimal(100)
-        assert rates.cibor_6m == Decimal("2.5500") / Decimal(100)
-        assert rates.cita_3m == Decimal("1.8743") / Decimal(100)
-
-
-# ─── DST DESTR parser ────────────────────────────────────────────────
-
-
-class TestDstDestrParser:
-    def test_parse_fixture(self):
-        csv = _load_fixture("dst_destr.csv")
-        rate = _parse_destr_rate(csv)
-        assert rate == Decimal("2.0480") / Decimal(100)
-        assert rate == Decimal("0.020480")
-
-
-# ─── Lookup bidragssats ──────────────────────────────────────────────
-
-
-class TestLookupBidragssats:
-    def _make_rates(self, entries: list[BidragssatsEntry]) -> MarketRates:
-        return MarketRates(
-            fetched_at=datetime.now(UTC),
-            bidragssatser=entries,
+    def test_negative_rate(self):
+        assert parse_destr("TID;INDHOLD\n2022M01D03;-0,5870").data == Decimal(
+            "-0.00587"
         )
 
-    def test_exact_match(self):
-        entries = [
-            BidragssatsEntry(
-                institute=Institute.NYKREDIT,
-                loan_type=__import__(
-                    "boligregner.models", fromlist=["LoanType"]
-                ).LoanType.F3,
-                ltv_band=LTVBand.ZERO_TO_40,
-                afdragsfrihed=False,
-                bidragssats=Decimal("0.0070"),
-            )
-        ]
-        rates = self._make_rates(entries)
-        key = BidragssatsKey(
-            institute=Institute.NYKREDIT,
-            loan_type=__import__(
-                "boligregner.models", fromlist=["LoanType"]
-            ).LoanType.F3,
-            ltv_band=LTVBand.ZERO_TO_40,
-            afdragsfrihed=False,
+    @pytest.mark.parametrize("csv", ["", "TID;INDHOLD\n2026M12D22;.."])
+    def test_no_rate(self, csv):
+        with pytest.raises(ValueError, match="no DESTR rate"):
+            parse_destr(csv)
+
+
+class TestParseF1:
+    def test_newest_refinancing_with_afdrag_in_dkk(self):
+        reading = parse_f1(_read("rd_flexlaan_k.html"))
+        assert reading.data == Decimal("0.0346")
+        assert reading.as_of == date(2027, 1, 1)
+
+    @pytest.mark.parametrize(
+        ("old", "new", "message"),
+        [
+            ("Med afdrag", "Afdrag", "no table"),
+            ("3,46", "-", "unexpected text '-'"),
+            ("3,46", "-0,17", "not between 0 and 20"),
+            ("3,46", "346", "not between 0 and 20"),
+        ],
+    )
+    def test_unexpected_page(self, old, new, message):
+        with pytest.raises(ValueError, match=message):
+            parse_f1(_read("rd_flexlaan_k.html").replace(old, new))
+
+
+class TestParseObligation:
+    PAGE = "nordea_obligationslaan.html"
+
+    def test_coupon_and_kurs_of_the_30_year_obligation(self):
+        reading = parse_obligation(_read(self.PAGE))
+        assert reading.data == Obligation(Decimal("0.04"), Decimal("95.90"))
+        assert reading.as_of == date(2026, 12, 21)
+
+    @pytest.mark.parametrize(
+        ("old", "new", "message"),
+        [
+            ("30-årigt Obligationslån<", "30 år<", "no 30-year obligation"),
+            ("95,90", "", "unexpected text ''"),
+            ("Kurs<", "Pris<", "no table"),
+        ],
+    )
+    def test_unexpected_page(self, old, new, message):
+        with pytest.raises(ValueError, match=message):
+            parse_obligation(_read(self.PAGE).replace(old, new))
+
+
+class TestParseBidragssatser:
+    PAGE = "mybanker_bidragssatser.html"
+
+    @pytest.mark.parametrize(
+        ("institute", "fixed", "f1", "short"),
+        [
+            (Institute.JYSKE, "0.5625", "0.7500", "0.7500"),
+            (Institute.NYKREDIT, "0.7375", "1.1750", "0.9000"),
+            (Institute.NORDEA, "0.5375", "1.0500", "0.7500"),
+            (Institute.RD, "0.5105", "0.9725", "0.8063"),
+        ],
+    )
+    def test_average_is_the_overview_of_the_page(self, institute, fixed, f1, short):
+        """The page has the averages for 0-80% in its first table. We do not read it."""
+        bidragssatser = parse_bidragssatser(_read(self.PAGE)).data
+        for loan_type, percent in [
+            (LoanType.FIXED, fixed),
+            (LoanType.F1, f1),
+            (LoanType.DESTR, short),
+        ]:
+            per_band = bidragssatser[institute, loan_type]
+            average = average_bidragssats(per_band, ltv=Decimal("0.8"))
+            assert average == Decimal(percent) / 100
+
+    @pytest.mark.parametrize(
+        ("ltv", "expected"), [("0.2", "0.01"), ("0.4", "0.01"), ("0.5", "0.012")]
+    )
+    def test_average_has_only_the_bands_of_the_loan(self, ltv, expected):
+        per_band = [Decimal("0.01"), Decimal("0.02"), Decimal("0.03")]
+        assert average_bidragssats(per_band, Decimal(ltv)) == Decimal(expected)
+
+    @pytest.mark.parametrize(
+        ("old", "new", "message"),
+        [
+            ("<h3>Nordea Kredit", "<h3>Nordea", "no bidragssatser of Nordea Kredit"),
+            ("Flekslån F1-F2", "Flekslån F2", "no single f1 column"),
+            ("Over 60%", "60-75%", "unknown LTV bands"),
+            ("<td>Uden afdrag", "<td>Uden", "unknown columns"),
+        ],
+    )
+    def test_unexpected_page(self, old, new, message):
+        with pytest.raises(ValueError, match=message):
+            parse_bidragssatser(_read(self.PAGE).replace(old, new))
+
+
+# ─── Preset ──────────────────────────────────────────────────────────
+
+
+class _Market:
+    """`MarketData` on the fixtures, with a clock and with sources that can fail."""
+
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+        self.down = set()
+        self.downloads = []
+        self.data = MarketData(
+            [replace(source, fetch=self._fetch(source)) for source in SOURCES],
+            clock=lambda: self.now,
         )
-        assert lookup_bidragssats(key, rates) == Decimal("0.0070")
 
-    def test_fallback_to_dst_avg(self):
-        rates = MarketRates(
-            fetched_at=datetime.now(UTC),
-            dst_rates=DSTRates(f3_bidrag_avg=Decimal("0.00983")),
-        )
-        key = BidragssatsKey(
-            institute=Institute.NYKREDIT,
-            loan_type=__import__(
-                "boligregner.models", fromlist=["LoanType"]
-            ).LoanType.F3,
-            ltv_band=LTVBand.ZERO_TO_40,
-            afdragsfrihed=False,
-        )
-        assert lookup_bidragssats(key, rates) == Decimal("0.00983")
+    def _fetch(self, source):
+        def fetch():
+            self.downloads.append(source.name)
+            if source in self.down:
+                raise TimeoutError("timed out")
+            return READINGS[source]()
 
-    def test_fallback_to_default(self):
-        rates = MarketRates(fetched_at=datetime.now(UTC))
-        key = BidragssatsKey(
-            institute=Institute.NYKREDIT,
-            loan_type=__import__(
-                "boligregner.models", fromlist=["LoanType"]
-            ).LoanType.F3,
-            ltv_band=LTVBand.ZERO_TO_40,
-            afdragsfrihed=False,
-        )
-        assert lookup_bidragssats(key, rates) == Decimal("0.006")
+        return fetch
+
+    def terms(self, **query) -> dict:
+        preset = self.data.preset(MarketQuery(**query))
+        return {(term.loan_type, term.name): term for term in preset.terms}
 
 
-# ─── build_preset_from_market ────────────────────────────────────────
+@pytest.fixture
+def market() -> _Market:
+    return _Market()
 
 
-class TestBuildPresetFromMarket:
-    def test_preserves_preset_structure(self):
-        rates = MarketRates(fetched_at=datetime.now(UTC))
-        result = build_preset_from_market(rates, preset_name="default")
-        from boligregner.models import CalculatorInput
+class TestMarketPreset:
+    LIVE = {
+        (LoanType.DESTR, "reference_rate"): Decimal("0.02255"),
+        (LoanType.DESTR, "bidragssats"): Decimal("0.0075"),
+        (LoanType.F1, "rate"): Decimal("0.0346"),
+        (LoanType.F1, "bidragssats"): Decimal("0.0105"),
+        (LoanType.FIXED, "rate"): Decimal("0.04"),
+        (LoanType.FIXED, "kurs"): Decimal("95.90"),
+        (LoanType.FIXED, "bidragssats"): Decimal("0.005375"),
+    }
 
-        assert isinstance(result, CalculatorInput)
-        assert len(result.alternatives) == 3
-        # Labels should match the preset
-        labels = [a.label for a in result.alternatives]
-        assert "30 år DESTR" in labels
-        assert "30 år F1" in labels
-        assert "30 år 4% obligation" in labels
+    def test_status_of_each_term(self, market):
+        terms = market.terms()
+        live = {k: t.value for k, t in terms.items() if t.status == TermStatus.LIVE}
+        assert live == self.LIVE
+        for key in terms.keys() - live.keys():
+            loan_type, name = key
+            assert terms[key].status == TermStatus.DEFAULT
+            assert terms[key].value == getattr(DEFAULT_TERMS[loan_type], name)
+            assert terms[key].problem == "No source gives this term."
 
-    def test_overrides_f3_rate(self):
-        rates = MarketRates(
-            fetched_at=datetime.now(UTC),
-            nominal_rates=NominalRates(f3=Decimal("0.0239")),
-        )
-        result = build_preset_from_market(rates, preset_name="default")
-        # The default preset has no F3 alternative, but DESTR uses reference.
-        # Check that the function runs without error and produces valid input.
-        from boligregner.models import CalculatorInput
+    def test_origin_of_a_live_term(self, market):
+        term = market.terms()[LoanType.FIXED, "kurs"]
+        assert term.source == OBLIGATION.name
+        assert term.url == OBLIGATION.url
+        assert term.as_of == date(2026, 12, 21)
+        assert term.retrieved_at == market.now
+        assert term.problem is None
 
-        assert isinstance(result, CalculatorInput)
-
-    def test_overrides_fixed_coupon_and_price(self):
-        rates = MarketRates(
-            fetched_at=datetime.now(UTC),
-            fixed_coupon_rate=Decimal("0.04"),
-            fixed_bond_price=Decimal("93.48"),
-        )
-        result = build_preset_from_market(rates, preset_name="default")
-        # Find the FIXED alternative
-        from boligregner.models import LoanType
-
-        for alt in result.alternatives:
-            for comp in alt.components:
-                if comp.loan_type == LoanType.FIXED:
-                    assert comp.rate == Decimal("0.04")
-                    assert comp.price == Decimal("93.48")
-
-    def test_clamps_negative_rates(self):
-        rates = MarketRates(
-            fetched_at=datetime.now(UTC),
-            nominal_rates=NominalRates(f5=Decimal("-0.001")),
-        )
-        result = build_preset_from_market(rates, preset_name="default")
-        from boligregner.models import LoanType
-
-        for alt in result.alternatives:
-            for comp in alt.components:
-                if comp.loan_type == LoanType.F5:
-                    assert comp.rate >= 0
-
-    def test_overrides_destr_reference_rate(self):
-        rates = MarketRates(
-            fetched_at=datetime.now(UTC),
-            reference_rates=ReferenceRates(destr=Decimal("0.02048")),
-        )
-        result = build_preset_from_market(rates, preset_name="default")
-        from boligregner.models import LoanType
-
-        for alt in result.alternatives:
-            for comp in alt.components:
-                if comp.loan_type == LoanType.DESTR:
-                    assert comp.reference_rate == Decimal("0.02048")
-                    # rate should be reference + margin
-                    assert comp.rate == comp.reference_rate + comp.margin
-
-    def test_unknown_preset_raises(self):
-        rates = MarketRates(fetched_at=datetime.now(UTC))
-        with pytest.raises(ValueError, match="Unknown preset"):
-            build_preset_from_market(rates, preset_name="nonexistent")
-
-
-# ─── Cache tests ──────────────────────────────────────────────────────
-
-
-class TestCacheLayer:
-    def test_write_and_read_cache(self, tmp_path=None):
-        import tempfile
-
-        import boligregner.market_data as md
-        from boligregner.market_data import _read_cache, _write_cache
-
-        # Use a temp dir to avoid polluting real cache
-        orig_cache_dir = md.CACHE_DIR
-        with tempfile.TemporaryDirectory() as td:
-            md.CACHE_DIR = Path(td)
-            try:
-                _write_cache(
-                    "test_source",
-                    {"fetched_at": "2026-01-01T00:00:00+00:00", "data": "0.04"},
-                )
-                cached = _read_cache("test_source")
-                assert cached is not None
-                assert cached["data"] == "0.04"
-                assert "fetched_at" in cached
-            finally:
-                md.CACHE_DIR = orig_cache_dir
-
-    def test_read_missing_cache_returns_none(self):
-        from boligregner.market_data import _read_cache
-
-        assert _read_cache("nonexistent_source") is None
-
-    def test_is_expired_with_old_timestamp(self):
-        from boligregner.market_data import _is_expired
-
-        old = {"fetched_at": "2020-01-01T00:00:00+00:00"}
-        assert _is_expired(old, 3600) is True
-
-    def test_is_not_expired_with_recent_timestamp(self):
-        from datetime import datetime
-
-        from boligregner.market_data import _is_expired
-
-        recent = {
-            "fetched_at": datetime.now(UTC).isoformat(),
+    def test_the_loans_have_the_terms(self, market):
+        preset = market.data.preset(MarketQuery())
+        loans = {
+            loan.loan_type: loan
+            for alternative in preset.calculation.alternatives
+            for loan in alternative.components
         }
-        assert _is_expired(recent, 3600) is False
+        for term in preset.terms:
+            assert getattr(loans[term.loan_type], term.name) == term.value
+        assert preset.calculation.start_date == date(2026, 12, 27)
+        assert len(calculate(preset.calculation).alternatives) == 3
 
-    def test_corrupt_json_returns_none(self):
-        import tempfile
+    def test_query_changes_only_the_bidragssats(self, market):
+        nordea = market.terms()
+        rd = market.terms(institute="rd", ltv="0.4")
+        assert rd[LoanType.FIXED, "bidragssats"].value == Decimal("0.00206")
+        changed = {
+            name
+            for (loan_type, name) in rd
+            if rd[loan_type, name] != nordea[loan_type, name]
+        }
+        assert changed == {"bidragssats"}
 
-        import boligregner.market_data as md
-        from boligregner.market_data import _read_cache
+    @pytest.mark.parametrize("ltv", ["0", "0.81"])
+    def test_ltv_outside_the_realkredit_limit(self, ltv):
+        with pytest.raises(ValueError, match="ltv"):
+            MarketQuery(ltv=ltv)
 
-        orig_cache_dir = md.CACHE_DIR
-        with tempfile.TemporaryDirectory() as td:
-            md.CACHE_DIR = Path(td)
-            try:
-                path = Path(td) / "corrupt.json"
-                path.write_text("not valid json{{{{", encoding="utf-8")
-                assert _read_cache("corrupt") is None
-            finally:
-                md.CACHE_DIR = orig_cache_dir
+    @pytest.mark.parametrize("source", SOURCES, ids=lambda s: s.name)
+    def test_source_that_never_worked_gives_defaults(self, market, source):
+        market.down = {source}
+        terms = market.terms()
+        for loan_type, name in source.provides:
+            term = terms[loan_type, name]
+            assert term.status == TermStatus.DEFAULT
+            assert term.value == getattr(DEFAULT_TERMS[loan_type], name)
+            assert term.source == source.name
+            assert term.problem == "TimeoutError: timed out"
+            assert term.as_of is None and term.retrieved_at is None
+        live = {key for key, t in terms.items() if t.status == TermStatus.LIVE}
+        assert live == self.LIVE.keys() - set(source.provides)
 
-
-# ─── Normalization tests ──────────────────────────────────────────────
-
-
-class TestNormalization:
-    def test_ltv_band_zero_to_40(self):
-        from boligregner.market_data import _normalize_ltv_band
-
-        assert _normalize_ltv_band("0-40%") == LTVBand.ZERO_TO_40
-        assert _normalize_ltv_band("0-40") == LTVBand.ZERO_TO_40
-
-    def test_ltv_band_forty_to_60(self):
-        from boligregner.market_data import _normalize_ltv_band
-
-        assert _normalize_ltv_band("40-60%") == LTVBand.FORTY_TO_60
-        assert _normalize_ltv_band("40-60") == LTVBand.FORTY_TO_60
-
-    def test_ltv_band_over_60(self):
-        from boligregner.market_data import _normalize_ltv_band
-
-        assert _normalize_ltv_band("Over 60%") == LTVBand.OVER_60
-        assert _normalize_ltv_band("over 60") == LTVBand.OVER_60
-
-    def test_ltv_band_invalid(self):
-        from boligregner.market_data import _normalize_ltv_band
-
-        assert _normalize_ltv_band("invalid") is None
-        assert _normalize_ltv_band("") is None
-
-    def test_bidragssats_column_to_loan_types_fixed(self):
-        from boligregner.market_data import _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
-        from boligregner.models import LoanType
-
-        assert _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES["Fastforrentet lån"] == [
-            LoanType.FIXED
-        ]
-
-    def test_bidragssats_column_to_loan_types_f3(self):
-        from boligregner.market_data import _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
-        from boligregner.models import LoanType
-
-        assert LoanType.F3 in _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES["Flekslån F3-F4"]
-        assert LoanType.F3 in _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES["Flekslån F3"]
-
-    def test_bidragssats_column_to_loan_types_f5(self):
-        from boligregner.market_data import _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
-        from boligregner.models import LoanType
-
-        assert _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES["Flekslån F5"] == [LoanType.F5]
-        assert (
-            LoanType.F5 in _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES["Flekslån F5 & Kort Rente"]
+    def test_source_that_stops_working_gives_its_last_value(self, market):
+        first = market.terms()[LoanType.F1, "rate"]
+        market.now += timedelta(hours=7)
+        market.down = {F1}
+        stale = market.terms()[LoanType.F1, "rate"]
+        assert stale == first.model_copy(
+            update={"status": TermStatus.STALE, "problem": "TimeoutError: timed out"}
         )
 
-    def test_bidragssats_column_skips_unknown(self):
-        from boligregner.market_data import _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
 
-        assert "Jyske Frihed" not in _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
-        assert "Flekskort" not in _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
-        assert "F-kort" not in _BIDRAGSSATS_COLUMN_TO_LOAN_TYPES
+class TestDownloads:
+    def test_reading_is_kept_for_six_hours(self, market):
+        market.terms()
+        market.now += timedelta(hours=5, minutes=59)
+        market.terms(institute="rd")
+        assert len(market.downloads) == len(SOURCES)
+        market.now += timedelta(minutes=1)
+        market.terms()
+        assert len(market.downloads) == 2 * len(SOURCES)
+
+    def test_failed_source_waits_before_the_next_try(self, market):
+        market.down = {F1}
+        market.terms()
+        market.now += timedelta(minutes=14)
+        market.terms()
+        assert market.downloads.count(F1.name) == 1
+        market.down = set()
+        market.now += timedelta(minutes=1)
+        assert market.terms()[LoanType.F1, "rate"].status == TermStatus.LIVE
+        assert market.downloads.count(F1.name) == 2
+        assert market.downloads.count(DESTR.name) == 1
+
+    def test_concurrent_callers_share_one_download(self, market):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda _: market.terms(), range(8)))
+        assert len(market.downloads) == len(SOURCES)
 
 
-# ─── Last-good fallback test ──────────────────────────────────────────
+# ─── Adapters ────────────────────────────────────────────────────────
 
 
-class TestLastGoodFallback:
-    def test_stale_cache_served_on_fetch_failure(self):
-        """When a fetch fails and a stale cache exists, the stale value
-        should be served rather than returning None."""
-        import tempfile
-        from datetime import datetime, timedelta
+class TestHttp:
+    @pytest.fixture
+    def client(self, market, monkeypatch) -> TestClient:
+        monkeypatch.setattr(http_server, "market_data", market.data)
+        return TestClient(http_server.app)
 
-        import boligregner.market_data as md
+    def test_market_preset(self, client, market):
+        response = client.get("/api/market-preset", params={"institute": "rd"})
+        expected = market.data.preset(MarketQuery(institute="rd"))
+        assert response.json() == expected.model_dump(mode="json")
+        calculation = client.post("/api/calculate", json=response.json()["calculation"])
+        assert calculation.status_code == 200
 
-        orig_cache_dir = md.CACHE_DIR
-        orig_cached_rates = md._CACHED_RATES
-        with tempfile.TemporaryDirectory() as td:
-            md.CACHE_DIR = Path(td)
-            md._CACHED_RATES = None
-            try:
-                # Write a stale cache entry for ecb
-                old_time = (datetime.now(UTC) - timedelta(hours=48)).isoformat()
-                md._write_cache(
-                    "ecb",
-                    {
-                        "fetched_at": old_time,
-                        "data": "0.0403",
-                    },
-                )
+    @pytest.mark.parametrize(
+        "params", [{"institute": "danske"}, {"ltv": "0.9"}, {"lvt": "0.6"}]
+    )
+    def test_wrong_query(self, client, params):
+        assert client.get("/api/market-preset", params=params).status_code == 422
 
-                # Mock ALL fetchers to fail
-                orig_fetchers = dict(md._SOURCE_FETCHERS)
-                for name in md._SOURCE_FETCHERS:
-                    md._SOURCE_FETCHERS[name] = lambda: (_ for _ in ()).throw(
-                        RuntimeError("network down")
-                    )
-                try:
-                    rates = md.get_market_rates(force_refresh=True)
-                    # The stale ecb value should be in bank_rate
-                    assert rates.bank_rate == Decimal("0.0403")
-                    assert "stale" in rates.sources.get("ecb", "")
-                finally:
-                    md._SOURCE_FETCHERS = orig_fetchers
-            finally:
-                md.CACHE_DIR = orig_cache_dir
-                md._CACHED_RATES = orig_cached_rates
+    def test_all_sources_down(self, client, market):
+        market.down = set(SOURCES)
+        terms = client.get("/api/market-preset").json()["terms"]
+        assert {term["status"] for term in terms} == {"default"}
+
+    def test_pages_and_fixed_preset_do_not_download(self, client, market):
+        for path in ("/", "/resultater/alternativ/1", "/api/presets/default"):
+            assert client.get(path).status_code == 200
+        assert market.downloads == []
+
+
+class TestMcp:
+    @pytest.fixture(autouse=True)
+    def market_data(self, market, monkeypatch):
+        monkeypatch.setattr(mcp_server, "market_data", market.data)
+
+    @staticmethod
+    def _call(name: str, **arguments) -> dict:
+        result = asyncio.run(mcp_server.mcp.call_tool(name, arguments))
+        return result.structured_content
+
+    def test_calculation_goes_into_calculate_mortgage(self, market):
+        preset = self._call("get_market_preset", institute="rd", ltv=0.6)
+        expected = market.data.preset(
+            MarketQuery(institute="rd", ltv="0.6")
+        ).calculation
+        assert CalculatorInput.model_validate(preset["calculation"]) == expected
+        given = {k: v for k, v in preset["calculation"].items() if v is not None}
+        result = self._call("calculate_mortgage", **given, include_years=True)
+        assert CalculatorResult.model_validate(result) == calculate(expected)
+
+    def test_wrong_ltv(self):
+        with pytest.raises(Exception, match="less than or equal to 0.8"):
+            self._call("get_market_preset", ltv=0.9)

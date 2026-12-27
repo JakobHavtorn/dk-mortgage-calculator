@@ -1,7 +1,7 @@
 ---
 status: active
 created_at: 2026-10-11
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 # Engine Coverage
@@ -99,8 +99,8 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 | **Kursskæring** (rate-cut fee) | Fee applied at each refinancing of variable-rate loans. No field or logic in the engine. The guide describes it as a domain concept. |
 | **Konvertering** (conversion) | Replacing an existing fixed-rate loan with a new one at a different coupon. The engine computes new loans from scratch, not conversions from an existing loan. |
 | **Omlægning** (refinancing) | Replacing an existing loan with new alternatives. Same gap as konvertering — no "existing loan" input. |
-| **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. See `docs/market-data-sources.md` for the planned lookup layer. |
-| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. No live market data fetching. See `docs/market-data-plan.md`. |
+| **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. The market preset looks it up per institute, loan type and LTV, for loans with afdrag; see `docs/market-data-sources.md`. |
+| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. The market preset sets it from a web page that changes about once per week; see `docs/market-data-sources.md`. |
 | **Two-layer financing** (tolagsbelåning) | Historical (2013–2014). RO bonds are no longer used. The engine supports multi-component loans but does not model the SDO/RO split specifically. |
 | **Friværdi** (equity) | The guide computes equity as property value − remaining debt. The engine reports `restgæld` (remaining debt) but does not take property value as input for equity calculation (only for LTV split). |
 | **Capital gains tax on cash loans** | boligregner.dk taxes the gain when a cash loan is redeemed below issue price (typically after a rate rise). The engine does not add this tax to the redemption amount. |
@@ -112,6 +112,5 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 ## See also
 
 - [Danish Mortgage Concepts Guide](danish-mortgage-concepts.md) — domain reference
-- [Market Data Sources](market-data-sources.md) — research on open-access data sources
-- [Market Data Implementation Plan](market-data-plan.md) — plan for live data integration (not yet implemented)
+- [Market Data](market-data-sources.md) — the market preset and its sources
 - [Correctness Gaps](correctness-gaps.md) — remaining deviations from boligregner.dk

@@ -7,12 +7,15 @@ HTML results renderer (matching boligregner.dk's URL structure).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from .engine import calculate
+from .market_data import MarketData, MarketPreset
+from .market_sources import MarketQuery
 from .models import CalculatorInput, CalculatorResult
 from .presets import PRESETS
 
@@ -24,6 +27,8 @@ app = FastAPI(
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+
+market_data = MarketData()
 
 
 @app.post("/api/calculate", response_model=CalculatorResult)
@@ -51,6 +56,12 @@ def api_preset(name: str) -> dict:
     if name not in PRESETS:
         raise HTTPException(status_code=404, detail=f"Unknown preset '{name}'")
     return PRESETS[name].model_dump(mode="json")
+
+
+@app.get("/api/market-preset", response_model=MarketPreset)
+def api_market_preset(query: Annotated[MarketQuery, Query()]) -> MarketPreset:
+    """Return the default preset on market terms, with the source of each term."""
+    return market_data.preset(query)
 
 
 @app.get("/", response_class=HTMLResponse)

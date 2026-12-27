@@ -13,13 +13,16 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
 - `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
-- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
+- `market_data.py` — `MarketData.preset()`: the default preset with today's market terms, and the source, date and status of each term. Keeps readings in memory
+- `market_sources.py` — The web sources in one registry (`SOURCES`): download and parser for each
+- `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, GET /api/market-preset, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `templates/results.html` — Single-page frontend (inline CSS/JS, no build step)
 - `templates/alternative.html` — Per-alternative subpage with ydelsestabel and CSV export
 - `mcp_server.py` / `mcp_cli.py` — MCP tool adapter for AI agents
 - `tests/test_engine.py` — Engine tests and `REFERENCE_CASES` (boligregner.dk reference data)
 - `tests/test_presets.py` — Tests of the preset builder
+- `tests/test_market_data.py` — Tests of the market data, offline on excerpts of the pages (`tests/fixtures/`)
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
 
 ## Loan types and features
@@ -60,6 +63,9 @@ Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) a
 
 ### Strict input
 `CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
+
+### Market data
+The engine and `PRESETS` never depend on market data. Market data makes `LoanTerms` and calls `build_default_preset()`; it does not change a loan. Every value has its source, date and status, and a value that is not live says why. A parser raises an error instead of guessing. Take the coupon and the kurs from the same bond. Do not download at import, in tests or when a page opens.
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
@@ -142,15 +148,14 @@ making material changes.
 |------|--------|---------|
 | `danish-mortgage-concepts.md` | reference | Domain knowledge about the Danish mortgage system. **Not an engine reference** — describes concepts the engine may not implement. |
 | `engine-coverage.md` | active | Maps concepts from the guide to what the engine implements (✅) and does not (❌). |
-| `market-data-sources.md` | research | Open-access data sources for live rates, bond prices, and bidragssatser. |
-| `market-data-plan.md` | planning | Design plan for live market data integration. Not yet implemented. |
+| `market-data-sources.md` | active | How the market preset works, its sources, and the sources we do not use. |
 | `correctness-gaps.md` | active | Remaining deviations from boligregner.dk reference cases. |
 
 ### When to update docs
 
 - **Add or change a `LoanType` or loan feature**: update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
 - **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/test_engine.py` as `REFERENCE_CASES` dicts.
-- **Add or change a market data source**: update `market-data-sources.md` and `market-data-plan.md`.
+- **Add or change a market data source**: update `market-data-sources.md`.
 - **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.
 
 ### What NOT to do with docs
