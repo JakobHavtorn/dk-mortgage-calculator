@@ -17,6 +17,7 @@ from .engine import calculate
 from .market_data import MarketData, MarketPreset
 from .market_sources import MarketQuery
 from .models import CalculatorInput, CalculatorResult
+from .page_facts import page_facts
 from .presets import PRESETS
 
 app = FastAPI(
@@ -27,6 +28,7 @@ app = FastAPI(
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
+templates.env.globals["page_facts"] = page_facts()
 
 market_data = MarketData()
 

@@ -51,7 +51,7 @@ All four worked on 27 December 2026.
 |---|---|---|---|---|
 | DESTR `reference_rate` | Danmarks Statistik, table DNRENTD | 2.255% | 21 Dec 2026 | Each banking day, some days late |
 | F1 `rate` | [Realkredit Danmark, FlexLån K](https://rd.dk/laantyper/flexlaan-k/renteudvikling) | 3.46% | 1 Jan 2027 | January and April |
-| FIXED `rate` and `kurs` | [Nordea, "Hvad koster det at låne 500.000 kr."](https://www.nordea.dk/privat/produkter/boliglaan/hvad-koster-det-at-laane-en-halv-million.html) | 4%, kurs 95.90 | 21 Dec 2026 | About each week |
+| FIXED `rate` and `kurs` | [Nordea, "Hvad koster det at låne 500.000 kr."](https://www.nordea.dk/privat/produkter/boliglaan/hvad-koster-det-at-laane-en-halv-million.html) | 4%, kurs 95.90 on the page | 21 Dec 2026 | About each week |
 | `bidragssats` of all three | [Mybanker, bidragssatser](https://www.mybanker.dk/sammenlign/bolig/bidragssatser) | 0.5375–1.05% | none | When an institute changes it |
 
 The robots.txt files of Realkredit Danmark, Nordea and Mybanker allow these pages. The
@@ -73,6 +73,12 @@ The number is from the last auction. A new loan can get another rate until the n
 
 We use the 30-year loan with afdrag. Nordea chooses the coupon it shows, so the coupon can
 change: in early October 2026 the page had a 5% bond at kurs 99.70.
+
+**Kursfradrag (inference):** the page does not say if its kurs is before or after the
+kursfradrag. We take it as after. On 21 December the debitorrenter for 15, 20 and 30 years
+(4.38%, 4.31% and 4.42%) follow exactly from the kurs on the page, and not from a kurs that is
+0.10 lower. `LoanSpec.kurs` is the market kurs, so we add the 0.10 that the engine subtracts:
+kurs 95.90 on the page gives 96.00 in the preset, and the loan pays out 95.90.
 
 ### Bidragssatser
 

@@ -23,6 +23,7 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .engine import KURSFRADRAG
 from .models import LoanType
 
 _USER_AGENT = "mortgage-calculator/1.0"
@@ -158,7 +159,10 @@ _NORDEA_PAGE = (
 
 @dataclass(frozen=True)
 class Obligation:
-    """A bond. Its kurs is only valid together with its coupon."""
+    """A bond. Its kurs is only valid together with its coupon.
+
+    The kurs is the one on the page, after the kursfradrag.
+    """
 
     coupon: Decimal
     kurs: Decimal
@@ -287,7 +291,9 @@ SOURCES = (
         fetch=_fetch_obligation,
         terms=lambda obligation, _: {
             (LoanType.FIXED, "rate"): obligation.coupon,
-            (LoanType.FIXED, "kurs"): obligation.kurs,
+            # Nordea shows the kurs that it pays out. The engine needs the market
+            # kurs and subtracts the kursfradrag itself.
+            (LoanType.FIXED, "kurs"): obligation.kurs + KURSFRADRAG,
         },
     ),
     Source(

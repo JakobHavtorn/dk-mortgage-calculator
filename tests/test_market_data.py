@@ -202,7 +202,7 @@ class TestMarketPreset:
         (LoanType.F1, "rate"): Decimal("0.0346"),
         (LoanType.F1, "bidragssats"): Decimal("0.0105"),
         (LoanType.FIXED, "rate"): Decimal("0.04"),
-        (LoanType.FIXED, "kurs"): Decimal("95.90"),
+        (LoanType.FIXED, "kurs"): Decimal("96.00"),  # 95.90 + kursfradrag
         (LoanType.FIXED, "bidragssats"): Decimal("0.005375"),
     }
 
@@ -223,6 +223,15 @@ class TestMarketPreset:
         assert term.as_of == date(2026, 12, 21)
         assert term.retrieved_at == market.now
         assert term.problem is None
+
+    def test_the_fixed_loan_pays_out_the_kurs_on_the_page(self, market):
+        result = calculate(market.data.preset(MarketQuery()).calculation)
+        kurs = {
+            loan.loan_type: loan.kurs
+            for alternative in result.alternatives
+            for loan in alternative.components
+        }
+        assert kurs[LoanType.FIXED] == Decimal("95.90")
 
     def test_the_loans_have_the_terms(self, market):
         preset = market.data.preset(MarketQuery())
