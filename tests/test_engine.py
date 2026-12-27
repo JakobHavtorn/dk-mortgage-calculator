@@ -9,6 +9,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from boligregner import PRESETS, calculate
 from boligregner.engine import (
+    _amortize,
     _annual_rate,
     _annuity_payment,
     _compute_component,
@@ -16,7 +17,9 @@ from boligregner.engine import (
     _hovedstol_for_provenu,
     _irr,
     _monthly_rate,
+    _TaxRule,
 )
+from boligregner.kurs import CallableBond
 from boligregner.mcp_server import mcp
 from boligregner.models import (
     CalculatorInput,
@@ -1269,6 +1272,118 @@ def _horizon_row(result, alt_index, shock):
 
 # "F1 oktober" and the like name the month of the refinancing. For the April 2023
 # cases the date is inferred: 1 July 2023 fits the reference values best.
+def _dec2026_fixed_case(
+    case_id: str,
+    loan: dict,
+    *,
+    provenu: int,
+    udstedelsesomkostninger: int,
+    hovedstol: int,
+    ydelse: int,
+    aap: str,
+    ydelse_after_tax: tuple[int, int],
+    rente: int,
+    afdrag: int,
+    ydelse_total: int,
+    restgaeld: int,
+    indfrielseskurs: tuple[str, str, str],
+    indfrielse: tuple[int, int, int],
+    periodeomkostning: tuple[int, int, int],
+    omkostninger_at_plus_2: int,
+) -> dict:
+    """A fixed-rate loan from 27 December 2026, with its indfrielse (issue #62).
+
+    The tuples are at -2%, 0% and +2%. A renteændring does not change the payments
+    of these loans. The indfrielse and its kurs include omkostninger;
+    omkostninger_at_plus_2 are the omkostninger after tax at +2%. At -2% boligregner.dk
+    adds a differencerente (at most 891 kr.) that the engine does not have.
+    """
+    start, end = map(Decimal, ydelse_after_tax)
+
+    def shocked(i: int) -> dict:
+        return {
+            "monthly_ydelse_start_after_tax": start,
+            "monthly_ydelse_end_after_tax": end,
+            "rente_and_bidrag_total_after_tax": Decimal(rente),
+            "afdrag_total": Decimal(afdrag),
+            "ydelse_total_after_tax": Decimal(ydelse_total),
+            "restgaeld": Decimal(restgaeld),
+            "indfrielse": Decimal(indfrielse[i]),
+            "periodeomkostning": Decimal(periodeomkostning[i]),
+        }
+
+    return {
+        "id": case_id,
+        "input": CalculatorInput(
+            desired_provenu=Decimal(provenu),
+            start_date=date(2026, 12, 27),
+            tax_deduction=TaxDeduction.FLAT,
+            alternatives=[
+                FinancingAlternative(
+                    label=case_id,
+                    components=[
+                        LoanSpec(
+                            component=LoanComponent.REALKREDIT,
+                            loan_type=LoanType.FIXED,
+                            udstedelsesomkostninger_kr=Decimal(udstedelsesomkostninger),
+                            bidragssats=Decimal("0.0070"),
+                            **loan,
+                        )
+                    ],
+                )
+            ],
+        ),
+        "expected": {
+            "hovedstol": Decimal(hovedstol),
+            "ydelse": Decimal(ydelse),
+            "aap": Decimal(aap),
+            "horizon_0pct": {
+                "ydelse_start": start,
+                "ydelse_slut": end,
+                "rente": Decimal(rente),
+                "afdrag": Decimal(afdrag),
+                "ydelse": Decimal(ydelse_total),
+                "restgaeld": Decimal(restgaeld),
+                "indfrielse": Decimal(indfrielse[1]),
+                "periodeomkostning": Decimal(periodeomkostning[1]),
+            },
+            "horizon_-2pct": shocked(0),
+            "horizon_+2pct": shocked(2)
+            | {"indfrielsesomkostninger_after_tax": Decimal(omkostninger_at_plus_2)},
+            "horizon_indfrielseskurs": {
+                shock: Decimal(kurs)
+                for shock, kurs in zip(
+                    (Decimal("-0.02"), Decimal(0), Decimal("0.02")), indfrielseskurs
+                )
+            },
+        },
+        "tol": {
+            "hovedstol": Decimal("0.0011"),
+            "ydelse": Decimal("0.0012"),
+            "aap": Decimal("0.0003"),
+            "horizon_ydelse_start": Decimal("0.0015"),
+            "horizon_ydelse_slut": Decimal("0.0025"),
+            "horizon_rente": Decimal("0.002"),
+            "horizon_afdrag": Decimal("0.004"),
+            "horizon_ydelse": Decimal("0.002"),
+            "horizon_restgaeld": Decimal("0.001"),
+            "horizon_indfrielse": Decimal("0.0025"),
+            "horizon_periodeomkostning": Decimal("0.0125"),
+            # Percentage points of kurs
+            "horizon_indfrielseskurs": Decimal("0.3"),
+            "horizon_monthly_ydelse_start_after_tax_shocked": Decimal("0.0015"),
+            "horizon_monthly_ydelse_end_after_tax_shocked": Decimal("0.0025"),
+            "horizon_rente_and_bidrag_total_after_tax_shocked": Decimal("0.002"),
+            "horizon_afdrag_total_shocked": Decimal("0.004"),
+            "horizon_ydelse_total_after_tax_shocked": Decimal("0.002"),
+            "horizon_restgaeld_shocked": Decimal("0.001"),
+            "horizon_indfrielse_shocked": Decimal("0.003"),
+            "horizon_periodeomkostning_shocked": Decimal("0.0325"),
+            "horizon_indfrielsesomkostninger_after_tax_shocked": Decimal("0.0125"),
+        },
+    }
+
+
 REFERENCE_CASES: list[dict] = [
     # ── Oct 2026: 2.5M provenu, pure realkredit ───────────────────
     #
@@ -3064,6 +3179,66 @@ REFERENCE_CASES: list[dict] = [
             "horizon_restgaeld_shocked": Decimal("0.005"),
         },
     },
+    # ── Fixed-rate loans with their indfrielse, 5.5M, 27 Dec 2026 (#62) ──
+    _dec2026_fixed_case(
+        "dec2026_fast4_30",
+        dict(rate=Decimal("0.04"), kurs=Decimal("96.04"), maturity_years=30),
+        provenu=5500719,
+        udstedelsesomkostninger=90858,
+        hovedstol=5828000,
+        ydelse=31271,
+        aap="0.0532",
+        ydelse_after_tax=(23602, 23967),
+        rente=869943,
+        afdrag=558181,
+        ydelse_total=1428124,
+        restgaeld=5269819,
+        indfrielseskurs=("100.04", "97.26", "84.26"),
+        indfrielse=(5271710, 5125588, 4440198),
+        periodeomkostning=(1199114, 1052993, 367602),
+        omkostninger_at_plus_2=9861,
+    ),
+    _dec2026_fixed_case(
+        "dec2026_fast3_20",
+        dict(rate=Decimal("0.03"), kurs=Decimal("91.83"), maturity_years=20),
+        provenu=5500521,
+        udstedelsesomkostninger=94252,
+        hovedstol=6099000,
+        ydelse=37444,
+        aap="0.0501",
+        ydelse_after_tax=(31126, 31613),
+        rente=681247,
+        afdrag=1202423,
+        ydelse_total=1883669,
+        restgaeld=4896577,
+        indfrielseskurs=("100.03", "94.27", "83.63"),
+        indfrielse=(4898142, 4615932, 4094876),
+        periodeomkostning=(1281290, 999080, 478024),
+        omkostninger_at_plus_2=9171,
+    ),
+    _dec2026_fixed_case(
+        "dec2026_kontant4_30",
+        dict(
+            rate=Decimal("0.0435"),
+            coupon_rate=Decimal("0.04"),
+            kurs=Decimal("96.04"),
+            maturity_years=30,
+        ),
+        provenu=5500151,
+        udstedelsesomkostninger=90849,
+        hovedstol=5591000,
+        ydelse=31130,
+        aap="0.0530",
+        ydelse_after_tax=(23231, 23606),
+        rente=898268,
+        afdrag=507883,
+        ydelse_total=1406150,
+        restgaeld=5083117,
+        indfrielseskurs=("103.70", "100.83", "91.78"),
+        indfrielse=(5271165, 5125059, 4665378),
+        periodeomkostning=(1177165, 1031059, 571378),
+        omkostninger_at_plus_2=235499,
+    ),
 ]
 
 
@@ -3223,7 +3398,7 @@ class TestReferenceComparison:
             actual = row.indfrielseskurs
             assert abs(actual - expected) < tol, (
                 f"{ref_case['id']} shock={shock}: indfrielseskurs {actual} "
-                f"should be within {tol:.0f}pp of {expected}"
+                f"should be within {tol}pp of {expected}"
             )
 
     # ── First ydelse with afdragsfrihed ────────────────────────────
@@ -3905,6 +4080,101 @@ class TestRateFixedUntil:
 
 
 # ─── The end of a loan ───────────────────────────────────────────────
+
+
+def _callable_bond(coupon: str, years: int, interest_only_years: int = 0):
+    periods = list(
+        _amortize(
+            Decimal(100),
+            [Decimal(coupon)] * (years * 4),
+            4,
+            interest_only_periods=interest_only_years * 4,
+        )
+    )
+    return CallableBond(
+        [rente + afdrag for rente, afdrag, _ in periods],
+        [Decimal(100), *(restgaeld for _, _, restgaeld in periods)],
+        payments_per_year=4,
+    )
+
+
+class TestKursOfAFixedLoan:
+    """The rules of the price model in kurs.py, and what a redemption costs."""
+
+    BONDS = [
+        pytest.param(_callable_bond("0.04", 30), "96.04", id="4%"),
+        pytest.param(_callable_bond("0.01", 30), "64.03", id="deep discount"),
+        pytest.param(_callable_bond("0.05", 30), "100.39", id="above par"),
+        pytest.param(_callable_bond("0.05", 30, 10), "99.82", id="afdragsfri"),
+        pytest.param(_callable_bond("0", 20), "80", id="no coupon"),
+    ]
+
+    @pytest.mark.parametrize("bond, kurs", BONDS)
+    def test_yield_at_issue_gives_the_kurs(self, bond, kurs):
+        """Also when the yield is more than twice the coupon (1% at kurs 64)."""
+        expected = min(Decimal(kurs), Decimal("99.99"))
+        kurs_at_issue = bond.kurs(bond.yield_at_issue(Decimal(kurs)))
+        assert abs(kurs_at_issue - expected) < Decimal("0.0001")
+
+    @pytest.mark.parametrize("bond, kurs", BONDS)
+    def test_kurs_falls_smoothly_from_par(self, bond, kurs):
+        """Never above 100, never rising with the rate, and no jump, also at 0%."""
+        bond_yield = bond.yield_at_issue(Decimal(kurs))
+        prices = [
+            bond.kurs(bond_yield + Decimal(bp) / 10000, payments_made=20)
+            for bp in range(-300, 301, 10)
+        ]
+        assert max(prices) <= 100
+        for before, after in zip(prices, prices[1:]):
+            # 0.1 percentage point times a duration of at most 20 years
+            assert 0 <= before - after < 2
+
+    def test_an_obligation_is_capped_at_100_after_a_fall(self):
+        bond = _callable_bond("0.04", 30)
+        bond_yield = bond.yield_at_issue(Decimal("96.04"))
+        assert bond.kurs(bond_yield - Decimal("0.02"), payments_made=20) == 100
+
+    @pytest.mark.parametrize("coupon_rate", [None, Decimal("0.04")])
+    def test_indfrielse_is_continuous_and_never_rises(self, coupon_rate):
+        """With omkostninger and tax too, for both kinds of FIXED loan."""
+        input = PRESETS["default"].model_copy(deep=True)
+        input.alternatives = input.alternatives[2:]
+        input.alternatives[0].components[0].coupon_rate = coupon_rate
+        input.rate_shocks = [Decimal(bp) / 10000 for bp in range(-200, 201, 10)]
+        indfrielser = [r.indfrielse for r in calculate(input).alternatives[0].scenarios]
+        restgaeld = calculate(input).alternatives[0].scenarios[0].restgaeld
+        for before, after in zip(indfrielser, indfrielser[1:]):
+            assert 0 <= before - after < restgaeld * Decimal("0.02")
+
+    def test_payoff_of_a_kontantlaan_follows_the_obligationsrestgaeld(self):
+        """Redeemed at 100 it costs as much as the obligationslån behind it."""
+        obligation, _, kontant = (
+            calculate(case["input"]).alternatives[0].scenarios[0]
+            for case in REFERENCE_CASES
+            if case["id"].startswith("dec2026_")
+        )
+        assert kontant.restgaeld < obligation.restgaeld * Decimal("0.97")
+        difference = abs(kontant.indfrielse - obligation.indfrielse)
+        assert difference < obligation.indfrielse * Decimal("0.001")
+
+    def test_kursgevinst_takes_away_the_tax_value_of_the_same_year(self):
+        """50,000 kr. at 33.6%, and 25.6% above that."""
+        tax = _TaxRule(Decimal("0.336"), Decimal(50000))
+        gain = Decimal(100000)
+        assert tax.tax_on_gain(gain, Decimal(200000)) == gain * Decimal("0.256")
+        assert tax.tax_on_gain(gain, Decimal(120000)) == Decimal(
+            70000 * Decimal("0.256") + 30000 * Decimal("0.336")
+        )
+        assert tax.tax_on_gain(gain, Decimal(0)) == gain * Decimal("0.336")
+
+    def test_only_a_kontantlaan_pays_tax_on_the_kursgevinst(self):
+        obligation, _, kontant = (
+            calculate(case["input"]).alternatives[0].scenarios[2]
+            for case in REFERENCE_CASES
+            if case["id"].startswith("dec2026_")
+        )
+        assert obligation.indfrielsesomkostninger_after_tax < 10000
+        assert kontant.indfrielsesomkostninger_after_tax > 200000
 
 
 class TestLoanEndsWithinHorizon:

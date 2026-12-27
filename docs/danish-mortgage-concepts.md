@@ -1,7 +1,7 @@
 ---
 status: reference
 created_at: 2026-10-11
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 # Danish Mortgage Concepts Guide
@@ -29,7 +29,11 @@ The code uses the Danish mortgage terms, so it can be compared directly with bol
 | `terminsydelse` | terminsydelse | The `ydelse` the borrower pays each time, for example per quarter |
 | `restgaeld` | restgæld | Remaining debt |
 | `indfrielse` | indfrielse | Amount to repay the loan early |
-| `indfrielseskurs` | indfrielseskurs | Bond price at repayment, in percent of par |
+| `indfrielseskurs` | indfrielseskurs | `indfrielse` in percent of the restgæld. In the input: the same, for loans that are not fixed-rate |
+| `indfrielsesomkostninger` | indfrielsesomkostninger | Costs to repay the loan early, with tax on a kursgevinst; part of `indfrielse` |
+| `obligationsrestgaeld` | obligationsrestgæld | Remaining face value of the bonds behind a loan |
+| `kursgevinst` | kursgevinst | Gain when a loan is repaid for less than the restgæld |
+| `kurtage` | kurtage | Broker fee for the trade in the bonds |
 | `periodeomkostning` | periodeomkostning | Total cost over the horizon, see [Period cost](#period-cost) |
 | `aap` | ÅOP | Annual percentage rate of all costs |
 | `ejendomsvaerdi`, `ejendomstype` | ejendomsværdi, ejendomstype | Property value and type; they set the realkredit limit |

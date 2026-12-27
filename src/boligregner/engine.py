@@ -9,7 +9,8 @@ Implementation:
   - ÅOP via IRR on the net cash-flow stream (Newton's method)
   - horizon: change the rate when the loan is refinanced, sum the payments,
     redeem the loan
-  - bond payoff at horizon (indfrielseskurs × restgæld / 100)
+  - payoff at the horizon, with omkostninger and tax on a kursgevinst, see
+    _FixedRateRedemption; the kurs of an obligation comes from kurs.py
   - periodeomkostning = ydelse_total_after_tax + indfrielse − provenu
   - tax deduction (rentefradrag) of interest + bidrag, see _TaxRule
 
@@ -24,6 +25,7 @@ from datetime import date, timedelta
 from decimal import ROUND_CEILING, Decimal, getcontext
 from typing import NamedTuple
 
+from .kurs import CallableBond
 from .models import (
     REFERENCE_RATE_TYPES,
     TAX_NEDSLAG,
@@ -41,7 +43,6 @@ from .models import (
 
 getcontext().prec = 28
 
-_TWO = Decimal(2)
 _TWELVE = Decimal(12)
 _HUNDRED = Decimal(100)
 _ZERO = Decimal(0)
@@ -49,7 +50,10 @@ _ONE = Decimal(1)
 _DAYS_360 = Decimal(360)
 _DAYS_365 = Decimal(365)
 _DAYS_PER_YEAR = Decimal("365.25")
-_DEFAULT_PREPAYMENT_PREMIUM = Decimal("0.005")
+# Costs to redeem a FIXED loan, as on boligregner.dk: a fee per loan (kr.), and
+# kurtage as a fraction of the kursværdi of the obligationer that are bought.
+_INDFRIELSESGEBYR = Decimal(1000)
+_KURTAGE = Decimal("0.002")
 # A smaller restgæld (kr.) is a rounding error of the annuity, not debt.
 _PAID_OFF = Decimal("0.005")
 
@@ -597,6 +601,17 @@ class _TaxRule:
         above = deductible_per_year - self.limit
         return (self.limit * self.rate + above * rate_above_limit) / deductible_per_year
 
+    def tax_on_gain(self, gain: Decimal, deductible: Decimal) -> Decimal:
+        """Tax on a gain in a year with this much interest + bidrag.
+
+        The gain is capital income, so it takes away tax value from the interest
+        + bidrag. A gain above them is taxed at ``rate``.
+        """
+        rest = deductible - gain
+        return deductible * self.average_rate(deductible) - rest * self.average_rate(
+            rest
+        )
+
 
 def _payments_after_tax(
     payments: list[tuple[Decimal, Decimal]], tax: _TaxRule
@@ -719,118 +734,76 @@ def _compute_component(
     )
 
 
-def _issue_yield(
-    coupon_rate: Decimal,
-    issue_price: Decimal,
-    total_periods: int,
-    ppy: int = 4,
-) -> Decimal:
-    """Compute the yield-to-maturity that prices a bond at issue_price.
-
-    Used for pull-to-par: at 0% shock, discount bonds trade below par
-    because they were issued below par and accrete toward par over time.
-    """
-    if issue_price >= _HUNDRED:
-        return coupon_rate  # par or premium: yield = coupon
-
-    lo = coupon_rate
-    hi = coupon_rate * _TWO
-    for _ in range(50):
-        mid = (lo + hi) / _TWO
-        price = _bond_price(coupon_rate, mid, _HUNDRED, total_periods, ppy)
-        if price > issue_price:
-            lo = mid
-        else:
-            hi = mid
-    return (lo + hi) / _TWO
-
-
-def _bond_price(
-    coupon_rate: Decimal,
-    yield_rate: Decimal,
-    remaining_balance: Decimal,
-    remaining_periods: int,
-    ppy: int = 12,
-) -> Decimal:
-    """Price a finite bond as PV of remaining cashflows.
-
-    The bond pays coupon_rate on the declining balance each period,
-    plus principal is repaid via the annuity schedule.
-
-    Returns price as percent of remaining balance (e.g., 86.08 for 86.08%).
-    """
-    if yield_rate <= _ZERO:
-        return _HUNDRED
-
-    periodic_yield = yield_rate / Decimal(ppy)
-    r = coupon_rate / Decimal(ppy)
-    pv = _ZERO
-    balance = remaining_balance
-    n = Decimal(remaining_periods)
-    if r == _ZERO:
-        payment = remaining_balance / n
-    else:
-        pow_n = (_ONE + r) ** n
-        payment = remaining_balance * r * pow_n / (pow_n - _ONE)
-
-    for i in range(remaining_periods):
-        interest = balance * r
-        principal = payment - interest
-        cashflow = interest + principal
-        pv += cashflow / (_ONE + periodic_yield) ** Decimal(i + 1)
-        balance -= principal
-
-    return pv / remaining_balance * _HUNDRED
-
-
-def _bond_price_with_option(
-    coupon_rate: Decimal,
-    yield_rate: Decimal,
-    remaining_balance: Decimal,
-    remaining_periods: int,
-    ppy: int = 12,
-    prepayment_premium: Decimal = Decimal("0.005"),
-) -> Decimal:
-    """Finite-bond price capped at par + premium (prepayment option)."""
-    option_free = _bond_price(
-        coupon_rate, yield_rate, remaining_balance, remaining_periods, ppy
-    )
-    return min(option_free, _HUNDRED * (_ONE + prepayment_premium))
-
-
 # ─── Horizon analysis: amortize, shock, compute periodeomkostning ─────
 
 
-def _indfrielseskurs(spec: LoanSpec, shock: Decimal, horizon_years: int) -> Decimal:
-    """The kurs at which the borrower redeems the loan at the horizon.
+class _Payoff(NamedTuple):
+    """What it costs to redeem one loan at the horizon, in kr."""
 
-    Only for a loan that still has payments left at the horizon.
+    amount: Decimal  # without omkostninger
+    omkostninger: Decimal
+    kursgevinst: Decimal  # taxable
+
+
+class _FixedRateRedemption:
+    """The redemption of one FIXED loan at the horizon, for any renteændring.
+
+    The borrower buys the obligationer at their kurs, or pays kurs 100, whichever
+    is cheaper. For a kontantlån that is the obligationsrestgæld, not the
+    kontantrestgæld. If it is less than the kontantrestgæld, the difference is a
+    taxable kursgevinst (kursgevinstloven § 22, stk. 3); an obligationslån has no
+    such tax.
     """
-    if spec.loan_type != LoanType.FIXED:
-        return spec.indfrielseskurs
 
-    ppy = spec.payments_per_year
-    n = _periods(spec)
-    bond_coupon = spec.coupon_rate if spec.coupon_rate is not None else spec.rate
-    if shock == _ZERO:
-        # Pull-to-par: use the issue yield (from the issue price), so discount
-        # bonds price below par.
-        shocked_yield = _issue_yield(bond_coupon, spec.kurs, n, ppy)
-    else:
-        # Reduced-duration heuristic: callable bonds have lower effective
-        # duration than straight bonds. Scale the shock by (1 - adjustment)
-        # where adjustment is derived from the prepayment premium (higher premium
-        # = more option value = more duration reduction).
-        duration_adj = min(_DEFAULT_PREPAYMENT_PREMIUM * Decimal(10), _ONE)
-        shocked_yield = spec.rate + shock * (_ONE - duration_adj)
-    return _bond_price_with_option(
-        bond_coupon,
-        shocked_yield,
-        _HUNDRED,
-        n - horizon_years * ppy,
-        ppy,
-        _DEFAULT_PREPAYMENT_PREMIUM,
-    )
+    def __init__(self, spec: LoanSpec, comp: LoanComponentResult, horizon_years: int):
+        self._kontantlaan = _is_kontantlaan(spec)
+        coupon = spec.coupon_rate if spec.coupon_rate is not None else spec.rate
+        per_100 = _Schedule.of(spec.model_copy(update={"rate": coupon}), _HUNDRED)
+        # Not comp.obligationshovedstol: that is rounded up to 1,000 kr.
+        obligationshovedstol = (
+            comp.hovedstol * _HUNDRED / comp.kurs
+            if self._kontantlaan
+            else comp.hovedstol
+        )
+        self._obligationsrestgaeld = (
+            obligationshovedstol * per_100.restgaeld_after(horizon_years) / _HUNDRED
+        )
+        self._payments_made = horizon_years * spec.payments_per_year
+        self._bond = CallableBond(
+            [p.rente + p.afdrag for p in per_100.payments],
+            [per_100.hovedstol, *(p.restgaeld for p in per_100.payments)],
+            spec.payments_per_year,
+        )
+        self._yield = self._bond.yield_at_issue(comp.kurs)
+
+    def payoff(self, restgaeld: Decimal, shock: Decimal) -> _Payoff:
+        """The payoff of a loan that still has a restgæld at the horizon."""
+        kurs = self._bond.kurs(self._yield + shock, self._payments_made)
+        amount = self._obligationsrestgaeld * kurs / _HUNDRED
+        # At kurs 100 the borrower pays no kurtage, so it never costs more
+        kurtage = min(amount * _KURTAGE, self._obligationsrestgaeld - amount)
+        kursgevinst = max(restgaeld - amount, _ZERO) if self._kontantlaan else _ZERO
+        return _Payoff(amount, _INDFRIELSESGEBYR + kurtage, kursgevinst)
+
+
+@dataclass(frozen=True)
+class _InputKursRedemption:
+    """The redemption of a loan at the ``indfrielseskurs`` of the input."""
+
+    kurs: Decimal
+
+    def payoff(self, restgaeld: Decimal, shock: Decimal) -> _Payoff:
+        """The payoff, the same for every renteændring and without omkostninger."""
+        return _Payoff(restgaeld * self.kurs / _HUNDRED, _ZERO, _ZERO)
+
+
+def _redemption(
+    spec: LoanSpec, comp: LoanComponentResult, horizon_years: int
+) -> _FixedRateRedemption | _InputKursRedemption:
+    """How the borrower redeems this loan. Build it once for all renteændringer."""
+    if spec.loan_type == LoanType.FIXED:
+        return _FixedRateRedemption(spec, comp, horizon_years)
+    return _InputKursRedemption(spec.indfrielseskurs)
 
 
 def _horizon_scenarios(
@@ -847,6 +820,7 @@ def _horizon_scenarios(
     """
     # At the original rate, so the same for all shocks.
     ydelse_start = sum((comp.monthly_ydelse_after_tax for _, comp in components), _ZERO)
+    redemptions = [_redemption(spec, comp, horizon_years) for spec, comp in components]
 
     rows: list[ScenarioRow] = []
     for shock in rate_shocks:
@@ -867,17 +841,16 @@ def _horizon_scenarios(
             rente_total += deductible * (_ONE - tax.average_rate(deductible))
             afdrag_total += sum((p.afdrag for p in payments), _ZERO)
 
-        restgaeld_total = indfrielse_total = _ZERO
+        restgaeld_total = _ZERO
+        payoffs: list[_Payoff] = []
         ydelser_end: list[tuple[Decimal, Decimal]] = []
-        for spec, schedule in loans:
+        for (_, schedule), redemption in zip(loans, redemptions):
             next_payment = schedule.first_payment_after(horizon_years)
-            if next_payment is None:
-                continue
             restgaeld = schedule.restgaeld_after(horizon_years)
+            if next_payment is None or restgaeld == _ZERO:
+                continue
             restgaeld_total += restgaeld
-            indfrielse_total += (
-                restgaeld * _indfrielseskurs(spec, shock, horizon_years) / _HUNDRED
-            )
+            payoffs.append(redemption.payoff(restgaeld, shock))
             ppy = schedule.payments_per_year
             ydelser_end.append(
                 (
@@ -885,6 +858,12 @@ def _horizon_scenarios(
                     _per_month(next_payment.deductible, ppy),
                 )
             )
+
+        # The loans are redeemed in the last year, so the gain belongs there.
+        kursgevinst = sum((p.kursgevinst for p in payoffs), _ZERO)
+        omkostninger = sum((p.omkostninger for p in payoffs), _ZERO)
+        omkostninger += tax.tax_on_gain(kursgevinst, deductible)
+        indfrielse_total = sum((p.amount for p in payoffs), omkostninger)
 
         ydelse_total = rente_total + afdrag_total
         rows.append(
@@ -903,6 +882,7 @@ def _horizon_scenarios(
                     if restgaeld_total
                     else _HUNDRED
                 ),
+                indfrielsesomkostninger_after_tax=omkostninger,
                 indfrielse=indfrielse_total,
                 periodeomkostning=ydelse_total + indfrielse_total - total_provenu,
             )
