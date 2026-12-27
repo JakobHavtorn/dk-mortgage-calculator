@@ -1,7 +1,7 @@
 ---
 status: active
 created_at: 2026-10-07
-last_updated: 2026-12-26
+last_updated: 2026-12-27
 ---
 
 # Remaining Correctness Gaps vs boligregner.dk
@@ -73,24 +73,24 @@ integer-only, so 30.5-year loans were truncated to 30 years (120
 quarters instead of 122). Now `maturity_years` accepts `Decimal` and
 the period count uses `_qceil(maturity_years * ppy)`.
 
-**ÅOP bidrag handling** (investigated, residual within tolerance):
-The ÅOP IRR uses the compounded rate path (rate + bidragssats) for
-amortization with kontant as the disbursement. This is equivalent to
-plain-rate annuity + declining bidrag on remaining balance. Extensive
-testing (~20 alternative cashflow models) found that:
-- Plain rate + flat bidrag on hovedstol overshoots by +6–8%.
-- Plain rate + no bidrag undershoots by −8 to −25%.
-- Compound rate on obligationshovedstol gives +0.5–16% (inconsistent).
-- The current compound-rate-on-hovedstol model is the closest to
-  boligregner.dk across all cases (−3.3% to +1.5%, all within 0.5 pp
-  absolute tolerance).
+**Bidrag on the restgæld**: ÅOP, the horizon and the yearly table use the
+same payments, with bidrag on the restgæld before each payment. Until
+December 2026 the horizon charged bidrag on the original hovedstol, and ÅOP
+had its own cash flow. Mean deviation from the reference cases:
 
-The residual deviation stems from the gap between the compounded-rate
-annuity (declining bidrag) and boligregner.dk's actual ydelse (plain
-annuity + flat bidrag). When price < 100, the kontant disbursement is
-less than hovedstol, so the IRR of the compound annuity undershoots.
-When price ≈ 100, the compound annuity slightly exceeds the actual
-ydelse, so the IRR overshoots.
+| Loan type | Horizon rente, before | now | ÅOP (pp), before | now |
+|---|---|---|---|---|
+| Fixed (12) | +0.33% | −0.02% | −0.012 | −0.010 |
+| F3 (2) | +0.29% | −0.01% | −0.009 | −0.008 |
+| F5 (1) | +1.02% | −0.03% | −0.054 | −0.049 |
+| F1 (8) | −0.31% | −1.00% | −0.055 | −0.053 |
+| T (1 rente, 6 ÅOP) | +1.99% | +0.97% | +0.063 | +0.049 |
+| CITA (3) | +0.25% | −0.44% | +0.020 | −0.042 |
+
+F1 and CITA rente get worse. The old bidrag was too high and hid part of the
+difference in their rate model. The tables in this document that give a
+deviation per case are older than this change; run the report for current
+values.
 
 ### Status
 
@@ -136,17 +136,14 @@ rente in line with boligregner.dk.
 
 Added `_cita_rate_adjustment()` in `engine.py` and applied it only in
 `_rate_path()` (the horizon rate path) for `LoanType.CITA`.
-The adjustment is deliberately **not** applied in
-`_rate_path_compounded()` (the ÅOP rate path): pre-fix CITA ÅOP was
-already within tolerance (+0.46–0.75%), so applying the day-count
-conversion there would regress it.
+Since December 2026 ÅOP uses the same rate path (see Gap 1).
 DESTR already had its own day-count conversion (`_daily_to_monthly`);
 CIBOR and fixed-rate loans are unaffected.
 
 ### Status
 
 Resolved. All three CITA horizon rente cases now deviate less than 1%.
-CITA ÅOP remains within its pre-fix range (+0.46–0.75%), unchanged.
+CITA ÅOP deviates by −0.04 pp.
 
 ---
 
@@ -268,8 +265,7 @@ so the deviations in this document compare like with like.
 ### Split mode (RESOLVED in #25)
 
 Hardcoded split mode: annuity at nominal rate, bidrag charged
-separately, bidrag tax-deductible. ÅOP uses compounded rate path for
-IRR. Matches boligregner.dk's behavior.
+separately, bidrag tax-deductible.
 
 ### T-lån ÅOP bidrag (RESOLVED in #36)
 
