@@ -929,10 +929,10 @@ function buildAltBlock(alt, idx, isNew) {
   html += '<div class="form-row realkredit-fields">';
   if (realkredit) {
     if (REF_TYPES.includes(rt)) {
-      html += '<div class="form-field"><label>Referencerente (%)</label><input class="comp-ref-rate" type="number" step="0.001" min="0" value="' + (realkredit.reference_rate ? Number(realkredit.reference_rate)*100 : '') + '"></div>';
-      html += '<div class="form-field"><label>Margin (%)</label><input class="comp-margin" type="number" step="0.001" min="0" value="' + (realkredit.margin ? Number(realkredit.margin)*100 : '') + '"></div>';
+      html += '<div class="form-field"><label>Referencerente (%)</label><input class="comp-ref-rate" type="number" step="0.001" min="0" value="' + (realkredit.reference_rate ? toPctInput(realkredit.reference_rate) : '') + '"></div>';
+      html += '<div class="form-field"><label>Margin (%)</label><input class="comp-margin" type="number" step="0.001" min="0" value="' + (realkredit.margin ? toPctInput(realkredit.margin) : '') + '"></div>';
     } else {
-      html += '<div class="form-field"><label>Realkredit — Rente (%)</label><input class="comp-rate" type="number" step="0.001" min="0" value="' + (Number(realkredit.rate)*100) + '"></div>';
+      html += '<div class="form-field"><label>Realkredit — Rente (%)</label><input class="comp-rate" type="number" step="0.001" min="0" value="' + (toPctInput(realkredit.rate)) + '"></div>';
     }
     if (TYPES_WITH_KURS.includes(rt)) {
       html += '<div class="form-field"><label>Kurs</label><input class="comp-kurs" type="number" step="0.01" min="0.01" max="200" value="' + escapeHtml(realkredit.kurs) + '"></div>';
@@ -965,7 +965,7 @@ function buildAltBlock(alt, idx, isNew) {
   if (bank) {
     html += '<div class="form-row bank-section">';
     html += '<div class="form-field"><label>Bankandel (%)</label><input class="comp-bank-share" type="number" step="any" min="0" max="100" value="' + (bankShare*100) + '"></div>';
-    html += '<div class="form-field"><label>Bank — Rente (%)</label><input class="comp-bank-rate" type="number" step="0.001" min="0" value="' + (bank ? Number(bank.rate)*100 : 4.5) + '"></div>';
+    html += '<div class="form-field"><label>Bank — Rente (%)</label><input class="comp-bank-rate" type="number" step="0.001" min="0" value="' + (bank ? toPctInput(bank.rate) : 4.5) + '"></div>';
     html += '<button type="button" class="bank-remove-btn" onclick="removeBankLoan(this)">Fjern banklån</button>';
     html += '</div>';
   } else {
@@ -984,9 +984,10 @@ function syncBlockFormToAltData(block) {
   const realkredit = altData.components.find(c => c.component === 'realkredit');
   const bank = altData.components.find(c => c.component === 'bank');
 
+  altData.label = block.querySelector('.alt-label-input').value;
+
   if (realkredit) {
-    const loanTypeEl = block.querySelector('.comp-loan-type');
-    if (loanTypeEl) realkredit.loan_type = loanTypeEl.value;
+    // The fields still belong to the old loan type, also when the user just selected another
     if (REF_TYPES.includes(realkredit.loan_type)) {
       const refRateEl = block.querySelector('.comp-ref-rate');
       const marginEl = block.querySelector('.comp-margin');
@@ -1313,6 +1314,13 @@ document.getElementById('input-form').addEventListener('submit', async (e) => {
 
 // ── Number formatting ──
 function fmtDKK(v) { return Number(v).toLocaleString('da-DK', {maximumFractionDigits: 0}); }
+/** Return a fraction as a percentage for a number field, without float noise. */
+function toPctInput(v) { return Number((Number(v) * 100).toFixed(6)); }
+/** Return a rate change with its sign, for example +0,5%. */
+function fmtShock(v) {
+  const n = Number(v) * 100;
+  return (n >= 0 ? '+' : '') + n.toLocaleString('da-DK', {maximumFractionDigits: 2}) + '%';
+}
 function fmtPct(v) { return (Number(v)*100).toFixed(2).replace('.', ',') + '%'; }
 function fmtPctPP(v) { return (Number(v)*100).toFixed(2).replace('.', ','); }
 function fmtSignedDKK(v, unit) {
@@ -1424,7 +1432,7 @@ async function renderResults(result) {
     html += '<th>Renteændring</th><th>Ydelse start (kr./md)</th><th>Ydelse slut (kr./md)</th><th>Rente i alt</th><th>Afdrag i alt</th><th>Ydelse i alt</th><th>Restgæld</th><th>Gns. kurs</th><th>Indfrielse</th><th>Periodeomk.</th>';
     html += '</tr></thead><tbody>';
     alt.scenarios.forEach((sc) => {
-      const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
+      const shockLabel = fmtShock(sc.rate_shock);
       html += '<tr>';
       html += '<td>' + shockLabel + '</td>';
       html += '<td class="num">' + fmtDKK(sc.monthly_ydelse_start_after_tax) + '</td>';
@@ -1512,7 +1520,7 @@ function renderPeriodeomkostningChart(result) {
       const v = Number(sc.periodeomkostning);
       const yTop = yScale(Math.max(v, 0));
       const barH = Math.abs(yScale(v) - yScale(0));
-      const shockLabel = (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%';
+      const shockLabel = fmtShock(sc.rate_shock);
       svg += '<rect class="bar-' + ALT_COLORS[i % ALT_COLORS.length] + '" x="' + barX(i, j) + '" y="' + yTop + '" width="' + barW + '" height="' + barH + '" opacity="' + shockOpacity(j) + '" rx="1">';
       svg += '<title>' + escapeHtml(alt.label + ' — ' + shockLabel + ': ' + fmtDKK(v) + ' kr.') + '</title>';
       svg += '</rect>';
@@ -1535,28 +1543,21 @@ function renderPeriodeomkostningChart(result) {
   });
   legend += '</div>';
   legend += '<div class="chart-legend" style="margin-top:4px">';
-  const shockLabels = alts[0].scenarios.map(sc => (Number(sc.rate_shock) >= 0 ? '+' : '') + (Number(sc.rate_shock)*100).toFixed(0).replace('.', ',') + '%');
+  const shockLabels = alts[0].scenarios.map(sc => fmtShock(sc.rate_shock));
   shockLabels.forEach((label, j) => {
     legend += '<div class="chart-legend-item"><span class="chart-legend-swatch" style="background:var(--legend-grey);opacity:' + shockOpacity(j) + '"></span>Renteændring ' + label + '</div>';
   });
   legend += '</div>';
 
-  // Break-even annotation: detect fixed-rate alternative by label, check if cheaper at max positive shock
+  // Say when a rate increase makes another alternative the cheapest
   let maxShockIdx = 0;
   alts[0].scenarios.forEach((sc, j) => { if (Number(sc.rate_shock) > Number(alts[0].scenarios[maxShockIdx].rate_shock)) maxShockIdx = j; });
-  const maxShockLabel = shockLabels[maxShockIdx] || '+2%';
+  const costAtMaxShock = alt => Number(alt.scenarios[maxShockIdx].periodeomkostning);
+  const cheapestNow = alts[cheapestBarIdx];
+  const cheapestAtMaxShock = alts.reduce((best, alt) => costAtMaxShock(alt) < costAtMaxShock(best) ? alt : best, cheapestNow);
   let annotation = '';
-  const fixedIdx = alts.findIndex(a => /fast|fixed|obligation/i.test(a.label));
-  if (fixedIdx !== -1 && nAlts > 1) {
-    const fixedMax = Number(alts[fixedIdx].scenarios[maxShockIdx].periodeomkostning);
-    for (let fi = 0; fi < nAlts; fi++) {
-      if (fi === fixedIdx) continue;
-      const flexMax = Number(alts[fi].scenarios[maxShockIdx].periodeomkostning);
-      if (fixedMax < flexMax) {
-        annotation = '<div class="chart-annotation">Ved ' + maxShockLabel + ' rentestigning bliver det fastforrentede lån billigst — lavere periodeomkostning end ' + escapeHtml(alts[fi].label) + '.</div>';
-        break;
-      }
-    }
+  if (Number(alts[0].scenarios[maxShockIdx].rate_shock) > 0 && cheapestAtMaxShock !== cheapestNow) {
+    annotation = '<div class="chart-annotation">Ved en renteændring på ' + shockLabels[maxShockIdx] + ' er ' + escapeHtml(cheapestAtMaxShock.label) + ' billigst i stedet for ' + escapeHtml(cheapestNow.label) + '.</div>';
   }
 
   return '<div class="chart-card"><h3>Periodeomkostning efter ' + (currentInput ? currentInput.horizon_years : 5) + ' år — alle alternativer</h3>' + svg + legend + annotation + '</div>';

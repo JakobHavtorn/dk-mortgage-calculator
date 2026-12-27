@@ -910,11 +910,7 @@ class TestAnnuityFormula:
 
 
 class TestAapFixedRate:
-    """Verify ÅOP for a 4% fixed-rate obligation.
-
-    Reference ÅOP uses effective annual rate: (1 + monthly_irr)^12 - 1.
-    _aap() returns nominal: monthly_irr * 12.
-    """
+    """Verify ÅOP, an effective annual rate, for a 4% fixed-rate obligation."""
 
     def test_aap_effective_annual_matches_reference(self):
         """4% fixed obligation: effective annual ÅOP ≈ 5.57%.
@@ -936,13 +932,10 @@ class TestAapFixedRate:
         provenu = Decimal(1965428)
         result = _compute_component(spec, provenu, tax_rate)
 
-        aap_nominal = result.aap_before_tax
-        effective_annual = (Decimal(1) + aap_nominal / Decimal(12)) ** 12 - Decimal(1)
-
         ref = Decimal("0.0557")
         tol = Decimal("0.0005")
-        assert abs(effective_annual - ref) < tol, (
-            f"effective annual {effective_annual} should be within {tol} of {ref}"
+        assert abs(result.aap_before_tax - ref) < tol, (
+            f"effective annual {result.aap_before_tax} should be within {tol} of {ref}"
         )
 
     def test_aap_above_effective_rate(self):
@@ -983,7 +976,7 @@ class TestAapFixedRate:
         provenu = Decimal(2000000)
         result = _compute_component(spec, provenu, tax_rate)
 
-        eff_rate = spec.rate + spec.bidragssats
+        eff_rate = (1 + (spec.rate + spec.bidragssats) / 4) ** 4 - 1
         assert abs(result.aap_before_tax - eff_rate) < Decimal("0.001"), (
             f"ÅOP {result.aap_before_tax} should ≈ effective rate {eff_rate} "
             "for a par loan with no issue costs"
@@ -1366,17 +1359,6 @@ class TestAmortizationScheduleInvariants:
 # parametrized test methods auto-generate test IDs for every (case × metric).
 
 
-def _effective_aap(alt, aap_ppy):
-    """Convert nominal annual ÅOP to effective annual rate.
-
-    The engine's aap_before_tax is periodic_irr × ppy (a nominal rate).
-    Effective annual = (1 + aap/ppy)^ppy - 1.
-    """
-    return (Decimal(1) + alt.aap_before_tax / Decimal(aap_ppy)) ** Decimal(
-        aap_ppy
-    ) - Decimal(1)
-
-
 def _horizon_row(result, alt_index, shock):
     """Extract a single horizon scenario row by rate_shock value."""
     alternative = result.alternatives[alt_index]
@@ -1416,7 +1398,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),  # exact
             "ydelse": Decimal(12665),  # monthly before tax
@@ -1481,7 +1462,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2716000),
             "ydelse": Decimal(14573),  # monthly before tax
@@ -1547,7 +1527,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2547000),  # exact
             "ydelse": Decimal(13395),  # monthly before tax
@@ -1614,7 +1593,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6605000),  # exact
             "ydelse": Decimal(32869),  # monthly before tax
@@ -1680,7 +1658,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6651000),
             "ydelse": Decimal(37368),  # monthly before tax
@@ -1731,7 +1708,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(6601000),
             "ydelse": Decimal(31454),  # monthly before tax
@@ -1781,7 +1757,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
             "ydelse": Decimal(16464),  # monthly-equiv
@@ -1846,7 +1821,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
             "ydelse": Decimal(14432),  # monthly-equiv
@@ -1911,7 +1885,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2671000),  # exact
             "ydelse": Decimal(13106),  # monthly-equiv
@@ -1976,7 +1949,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2686000),  # ~2 000 kr off (rounding)
             "ydelse": Decimal(18508),  # monthly-equiv
@@ -2025,7 +1997,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
             "ydelse": Decimal(18203),
@@ -2074,7 +2045,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
             "ydelse": Decimal(17755),
@@ -2123,7 +2093,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2714000),
             "ydelse": Decimal(17349),
@@ -2172,7 +2141,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2705000),
             "ydelse": Decimal(16590),
@@ -2221,7 +2189,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2705000),
             "ydelse": Decimal(15291),
@@ -2274,7 +2241,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),  # exact
             "ydelse": Decimal(27643),  # monthly-equiv, exact
@@ -2340,7 +2306,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
             "ydelse": Decimal(26254),
@@ -2380,7 +2345,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
             "ydelse": Decimal(25726),
@@ -2420,7 +2384,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
             "ydelse": Decimal(25054),
@@ -2460,7 +2423,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
             "ydelse": Decimal(24589),
@@ -2500,7 +2462,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(4453000),
             "ydelse": Decimal(22182),
@@ -2540,7 +2501,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(3569000),
             "aap": Decimal("0.0632"),
@@ -2599,7 +2559,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(3569000),
             "aap": Decimal("0.0629"),
@@ -2658,7 +2617,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12219000),
             "aap": Decimal("0.0624"),
@@ -2716,7 +2674,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2537000),
             "ydelse": Decimal(15123),
@@ -2782,7 +2739,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2543000),
             "ydelse": Decimal(11058),
@@ -2849,7 +2805,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12180000),
             "aap": Decimal("0.0383"),
@@ -2908,7 +2863,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(12187000),
             "aap": Decimal("0.0393"),
@@ -2966,7 +2920,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),
             "ydelse": Decimal(11456),
@@ -3031,7 +2984,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2545000),
             "ydelse": Decimal(11923),
@@ -3096,7 +3048,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2546000),
             "ydelse": Decimal(11938),
@@ -3162,7 +3113,6 @@ REFERENCE_CASES: list[dict] = [
                 ),
             ],
         ),
-        "aap_ppy": 4,
         "expected": {
             "hovedstol": Decimal(2546000),
             "aap": Decimal("0.0413"),
@@ -3262,7 +3212,7 @@ class TestReferenceComparison:
             pytest.skip("no aap reference for this case")
         result = calculate(ref_case["input"])
         alt = result.alternatives[0]
-        actual = _effective_aap(alt, ref_case["aap_ppy"])
+        actual = alt.aap_before_tax
         expected = ref_case["expected"]["aap"]
         tol = ref_case["tol"]["aap"]
         assert abs(actual - expected) < tol, (
@@ -3946,6 +3896,7 @@ class TestStrictInput:
             ({"provenu_share": "0.5"}, "must sum to 1, not 0.5"),
             ({"provenu_share": "1.1"}, "must sum to 1, not 1.1"),
             ({"udstedelsesomkostninger_kr": "1000"}, "not both"),
+            ({"coupon_rate": "0.01"}, "coupon_rate is only for FIXED"),
             ({"rate": "0.034"}, "rate is not for DESTR"),
             ({"margin": None}, "DESTR requires margin"),
             (
@@ -3985,6 +3936,23 @@ class TestStrictInput:
         result = calculate(CalculatorInput.model_validate(data))
         kontant = [c.kontant for c in result.alternatives[0].components]
         assert kontant == [2400000, 100000]
+
+    def test_indfrielseskurs_of_a_fixed_loan(self):
+        data = self._data()
+        data["alternatives"][2]["components"][0]["indfrielseskurs"] = "99"
+        with pytest.raises(ValueError, match="indfrielseskurs is calculated for FIXED"):
+            CalculatorInput.model_validate(data)
+
+    @pytest.mark.parametrize(
+        "horizon_years, last_day", [(4, date(2032, 2, 28)), (5, date(2033, 2, 28))]
+    )
+    def test_start_on_29_february(self, horizon_years, last_day):
+        data = self._data() | {
+            "start_date": "2028-02-29",
+            "horizon_years": horizon_years,
+        }
+        result = calculate(CalculatorInput.model_validate(data))
+        assert result.horizon_date == last_day
 
     def test_shares_with_a_float_rounding_error(self):
         """The page calculates 1 - share in JavaScript, which gives such errors."""

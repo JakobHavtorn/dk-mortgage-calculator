@@ -2,7 +2,7 @@
 
 These mirror the table structure on boligregner.dk/resultater/beregning:
   - CalculatorInput: the parameters a user supplies (provenu, loan-type, rates, dates)
-  - CalculatorResult: the three-alternative comparison + horizon analysis
+  - CalculatorResult: the comparison of the alternatives, with horizon and years
 
 Period of a ydelse: fixed_monthly_ydelse and monthly_ydelse_* are kr./md,
 whatever the loan's payments_per_year, so loans can be added and compared.
@@ -108,13 +108,12 @@ class _StrictInput(BaseModel):
 class LoanSpec(_StrictInput):
     """Specification for one loan component within a financing alternative.
 
-    For a realkredit obligation: set coupon_rate (e.g. 0.04 for a 4% obligation)
-    and kurs (the current price of the obligation, e.g. 94.52).
-    For a flexlån (F1/F3/F5): set rate directly; kurs is 100.00 (par).
-
+    For an obligationslån: set rate to the coupon (0.04 for a 4% obligation) and
+    kurs to the current price (e.g. 94.52).
+    For a flexlån (F1/F3/F5): set rate; kurs is normally 100 (par).
     For CITA/CIBOR/DESTR: set reference_rate and margin instead of rate.
 
-    hovedstol is derived from provenu by the engine — left as None here.
+    The engine derives hovedstol from the provenu.
     """
 
     component: LoanComponent
@@ -143,12 +142,13 @@ class LoanSpec(_StrictInput):
     udstedelsesomkostninger_kr: Decimal | None = Field(
         default=None,
         description="Udstedelsesomkostninger as a fixed kr. amount. "
-        "Mutually exclusive with udstedelsesomkostninger_pct; the engine converts it "
-        "to an effective percentage for hovedstol derivation.",
+        "Mutually exclusive with udstedelsesomkostninger_pct; the engine adds it "
+        "to the provenu to derive hovedstol.",
     )
     indfrielseskurs: Decimal = Field(
         default=Decimal(100),
-        description="Indfrielseskurs as a percent of hovedstol, used in horizon payoff.",
+        description="Indfrielseskurs as a percent of the restgæld, used at the horizon. "
+        "Not for FIXED loans: the engine calculates their indfrielseskurs.",
     )
     provenu_share: Decimal = Field(
         default=Decimal(1),
@@ -158,8 +158,7 @@ class LoanSpec(_StrictInput):
     bidragssats: Decimal = Field(
         default=Decimal(0),
         description="Annual administration fee (bidrag) as a fraction of hovedstol, "
-        "e.g. 0.0055 = 0.55%/year. Compounded into the effective rate for "
-        "ydelse and ÅOP.",
+        "e.g. 0.0055 = 0.55%/year. Part of the ydelse and of ÅOP.",
     )
     interest_only_years: int = Field(
         default=0,
@@ -205,12 +204,10 @@ class LoanSpec(_StrictInput):
     )
     coupon_rate: Decimal | None = Field(
         default=None,
-        description="Coupon rate of an existing bond, as an annual fraction. "
-        "When set, the annuity payment is computed at this rate (the bond's "
-        "contractual coupon) while `rate` remains the current market yield "
-        "used for pricing and rate-shock scenarios. When None (default), "
-        "`rate` is used for both. Used for deep-discount bonds where the "
-        "coupon differs from the current market yield.",
+        description="Only for a FIXED kontantlån: the coupon of the bonds behind it, "
+        "as an annual fraction. `rate` is then the rate of the kontantlån and sets "
+        "the ydelse; coupon_rate sets the indfrielseskurs. Leave it empty for an "
+        "obligationslån, where `rate` is the coupon.",
     )
 
     @field_validator("rate")
@@ -257,6 +254,13 @@ class LoanSpec(_StrictInput):
             raise ValueError(
                 f"maturity_years of a T-lån must be at most {T_LOAN_MAX_MATURITY_YEARS}"
             )
+        if self.loan_type == LoanType.FIXED:
+            if self.indfrielseskurs != 100:
+                raise ValueError(
+                    "indfrielseskurs is calculated for FIXED: do not set it"
+                )
+        elif self.coupon_rate is not None:
+            raise ValueError("coupon_rate is only for FIXED")
         if self.udstedelsesomkostninger_kr is not None and (
             self.udstedelsesomkostninger_pct != 0
         ):
@@ -425,7 +429,7 @@ class LoanComponentResult(BaseModel):
     monthly_ydelse_after_tax: Decimal  # kr./md, less this loan's share of the tax value
     # kr./md once afdrag starts, at today's rate. None without afdragsfrihed.
     monthly_ydelse_with_afdrag_before_tax: Decimal | None = None
-    aap_before_tax: Decimal
+    aap_before_tax: Decimal  # effective annual rate as a fraction
     interest_only_years: int = 0
     # T-lån: kr./md without bidrag. Above the input if that was too low to pay off
     # the loan within maturity_years. None for other loans.
@@ -478,7 +482,7 @@ class AlternativeSummary(BaseModel):
     total_kontant: Decimal
     monthly_ydelse_before_tax: Decimal  # kr./md, sum of all components
     monthly_ydelse_after_tax: Decimal  # kr./md, sum of all components
-    aap_before_tax: Decimal  # blended ÅOP
+    aap_before_tax: Decimal  # average of the loans, weighted by hovedstol
     components: list[LoanComponentResult]
     scenarios: list[ScenarioRow]  # horizon analysis, one row per rate shock
     years: list[AmortizationYear]  # the full term at today's rate

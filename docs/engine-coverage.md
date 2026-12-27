@@ -56,7 +56,7 @@ mortgage system; this document tracks the engine's scope.
 | Bond price at redemption | `_bond_price_with_option()` — pull-to-par model | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
 | Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
-| Custom redemption price | `indfrielseskurs` on `LoanSpec` | ✅ Implemented |
+| Custom redemption price | `indfrielseskurs` on `LoanSpec`, not for FIXED | ✅ Implemented |
 
 ## Calculation assumptions
 
