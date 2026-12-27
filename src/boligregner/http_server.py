@@ -6,6 +6,7 @@ HTML results renderer (matching boligregner.dk's URL structure).
 
 from __future__ import annotations
 
+from importlib.metadata import version
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -20,7 +21,7 @@ from .presets import PRESETS
 app = FastAPI(
     title="dk-mortgage-calculator",
     description="Open-source Danish realkredit mortgage calculator",
-    version="0.1.0",
+    version=version("dk-mortgage-calculator"),
 )
 
 _TEMPLATE_DIR = Path(__file__).parent / "templates"

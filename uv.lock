@@ -243,7 +243,6 @@ wheels = [
 
 [[package]]
 name = "dk-mortgage-calculator"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
