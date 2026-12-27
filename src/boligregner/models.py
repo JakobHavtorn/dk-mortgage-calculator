@@ -130,7 +130,9 @@ class LoanSpec(_StrictInput):
     )
     indfrielseskurs: Decimal = Field(
         default=Decimal(100),
-        description="Indfrielseskurs as a percent of the restgæld, used at the horizon. "
+        description="Indfrielseskurs as a percent of the restgæld, used at the horizon, "
+        "without omkostninger. 100 = no obligationer are bought, as at a refinancing. "
+        "Another kurs adds kurtage; below 100, a kontantlån also has a kursgevinst. "
         "Not for FIXED loans: the engine calculates their indfrielseskurs.",
     )
     provenu_share: Decimal = Field(
@@ -339,6 +341,12 @@ class CalculatorInput(_StrictInput):
         "interest + bidrag; the rest gets tax_rate minus 0.08. 'flat' = tax_rate "
         "on every krone, as boligregner.dk appears to do.",
     )
+    home_sold_at_horizon: bool = Field(
+        default=False,
+        description="True when the borrower redeems the loans because the home is sold, "
+        "within 6 months of the sale. A kursgevinst on a kontantlån is then tax-free "
+        "(kursgevinstloven § 22, stk. 3). False, as on boligregner.dk: it is taxed.",
+    )
     rate_shocks: list[Decimal] = Field(
         default_factory=lambda: [Decimal("-0.02"), Decimal(0), Decimal("+0.02")],
         description="Renteændring scenarios for horizon analysis: -0.02, 0, +0.02 → "
@@ -452,7 +460,7 @@ class ScenarioRow(BaseModel):
     ydelse_total_after_tax: Decimal  # rente and bidrag + afdrag
     restgaeld: Decimal  # remaining debt at horizon
     indfrielseskurs: Decimal  # indfrielse in percent of restgaeld
-    # Gebyr and kurtage of FIXED loans, and tax on the kursgevinst of a kontantlån
+    # Gebyr and kurtage of realkredit, and tax on the kursgevinst of a kontantlån
     indfrielsesomkostninger_after_tax: Decimal
     indfrielse: Decimal  # with indfrielsesomkostninger_after_tax
     periodeomkostning: Decimal  # ydelse_total_after_tax + indfrielse − provenu

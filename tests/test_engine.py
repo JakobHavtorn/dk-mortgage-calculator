@@ -4258,6 +4258,94 @@ class TestKursOfAFixedLoan:
         assert kontant.indfrielsesomkostninger_after_tax > 200000
 
 
+class TestIndfrielsesomkostninger:
+    """What it costs to redeem a loan, and the tax when the home is sold."""
+
+    @staticmethod
+    def _scenario(loan, bank=None, shock="0.02", **input):
+        loan = {"component": "realkredit", "maturity_years": 30} | loan
+        components = [loan]
+        if bank:
+            components = [
+                loan | {"provenu_share": "0.8"},
+                {"component": "bank", "maturity_years": 30, "provenu_share": "0.2"}
+                | bank,
+            ]
+        data = {
+            "desired_provenu": 2_500_000,
+            "start_date": "2026-12-27",
+            "rate_shocks": [shock],
+            "alternatives": [{"label": "A", "components": components}],
+        }
+        result = calculate(CalculatorInput.model_validate(data | input))
+        return result.alternatives[0].scenarios[0]
+
+    F1 = {"loan_type": "f1", "rate": "0.036"}
+    CITA = {"loan_type": "cita", "reference_rate": "0.025", "margin": "0.002"}
+    KONTANTLAAN = {
+        "loan_type": "fixed",
+        "rate": "0.0435",
+        "coupon_rate": "0.04",
+        "kurs": "96.04",
+    }
+
+    @pytest.mark.parametrize(
+        "loan",
+        [
+            F1,
+            CITA,
+            {"loan_type": "t", "rate": "0.036", "fixed_monthly_ydelse": "12000"},
+            {"loan_type": "destr", "reference_rate": "0.02", "margin": "0.002"},
+        ],
+        ids=lambda loan: loan["loan_type"],
+    )
+    def test_redemption_at_100_costs_only_the_gebyr(self, loan):
+        row = self._scenario(loan)
+        assert row.indfrielsesomkostninger_after_tax == 1000
+        assert row.indfrielse == row.restgaeld + 1000
+
+    def test_another_kurs_adds_kurtage(self):
+        row = self._scenario(self.F1 | {"indfrielseskurs": "101"})
+        amount = row.restgaeld * Decimal("1.01")
+        assert row.indfrielsesomkostninger_after_tax == 1000 + amount * Decimal("0.002")
+
+    def test_a_flexlaan_below_100_has_a_taxable_kursgevinst(self):
+        """A flexlån is a kontantlån; CITA is an obligationslån, without this tax."""
+        for loan, taxed in ((self.F1, True), (self.CITA, False)):
+            loan = loan | {"indfrielseskurs": "98"}
+            kept = self._scenario(loan, tax_deduction="flat")
+            sold = self._scenario(loan, tax_deduction="flat", home_sold_at_horizon=True)
+            tax = kept.indfrielse - sold.indfrielse
+            gain = kept.restgaeld * Decimal("0.02")
+            assert tax == pytest.approx(gain * Decimal("0.336") if taxed else 0)
+
+    def test_a_sale_only_removes_the_tax_on_the_kursgevinst(self):
+        kept = self._scenario(self.KONTANTLAAN)
+        sold = self._scenario(self.KONTANTLAAN, home_sold_at_horizon=True)
+        saved = kept.indfrielse - sold.indfrielse
+        assert saved > 50_000
+        assert kept.periodeomkostning - sold.periodeomkostning == pytest.approx(saved)
+        # The gebyr and the kurtage stay
+        assert 1000 < sold.indfrielsesomkostninger_after_tax < 10_000
+        assert sold.restgaeld == kept.restgaeld
+
+    def test_a_sale_changes_nothing_without_a_kursgevinst(self):
+        for loan, shock in (
+            ({"loan_type": "fixed", "rate": "0.04", "kurs": "96"}, "0.02"),
+            (self.KONTANTLAAN, "-0.02"),
+            (self.F1, "0.02"),
+        ):
+            assert self._scenario(loan, shock=shock) == self._scenario(
+                loan, shock=shock, home_sold_at_horizon=True
+            )
+
+    @pytest.mark.parametrize("loan_type", ["f1", "fixed"])
+    def test_a_bank_loan_adds_no_omkostninger(self, loan_type):
+        row = self._scenario(self.F1, bank={"loan_type": loan_type, "rate": "0.05"})
+        assert row.indfrielsesomkostninger_after_tax == 1000
+        assert row.indfrielse == row.restgaeld + 1000
+
+
 class TestLoanEndsWithinHorizon:
     """The horizon and the yearly table agree on a loan that is paid off early."""
 

@@ -30,7 +30,7 @@ The code uses the Danish mortgage terms, so it can be compared directly with bol
 | `terminsydelse` | terminsydelse | The `ydelse` the borrower pays each time, for example per quarter |
 | `restgaeld` | restgæld | Remaining debt |
 | `indfrielse` | indfrielse | Amount to repay the loan early |
-| `indfrielseskurs` | indfrielseskurs | `indfrielse` in percent of the restgæld. In the input: the same, for loans that are not fixed-rate |
+| `indfrielseskurs` | indfrielseskurs | `indfrielse` in percent of the restgæld. In the input: the kurs without omkostninger, for loans that are not fixed-rate |
 | `indfrielsesomkostninger` | indfrielsesomkostninger | Costs to repay the loan early, with tax on a kursgevinst; part of `indfrielse` |
 | `obligationsrestgaeld` | obligationsrestgæld | Remaining face value of the bonds behind a loan |
 | `kursgevinst` | kursgevinst | Gain when a loan is repaid for less than the restgæld |

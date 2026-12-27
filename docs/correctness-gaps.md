@@ -68,9 +68,9 @@ April 2023 and for T-lån. The site does not document its cash flow.
 - **Fixed-rate loans:** at kurs 100 the site adds 565 to 891 kr. that the engine
   omits. For a kontantlån at +2%, 6,200 kr. of the omkostninger are not explained.
   See [What the pages show](#what-the-pages-show).
-- **Other loans:** the engine has no indfrielsesomkostninger, because no reference
-  case shows them. A fixed-rate loan therefore looks at least 1,000 kr. more
-  expensive in a comparison.
+- **Other realkreditlån:** no reference case shows their indfrielsesomkostninger. The
+  engine uses the costs of a fixed-rate loan, see
+  [Redemption of a loan](engine-coverage.md#redemption-of-a-loan).
 
 ### Gap 4: Loans without reference cases
 
