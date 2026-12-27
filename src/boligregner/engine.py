@@ -831,7 +831,7 @@ def _issue_yield(
     because they were issued below par and accrete toward par over time.
     """
     if issue_price >= _HUNDRED:
-        return coupon_rate
+        return coupon_rate  # par or premium: yield = coupon
 
     lo = coupon_rate
     hi = coupon_rate * _TWO
