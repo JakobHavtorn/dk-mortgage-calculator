@@ -103,7 +103,7 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 
 | Guide concept | Notes |
 |---|---|
-| **F10** (10-year variable) | Not in `LoanType`. In `loan_types.py`, add `F10 = "f10"` to `LoanType` and `LoanType.F10: LoanRules(years_at_one_rate=10)` to `LOAN_RULES`. Then add the type to the form. |
+| **F10** (10-year variable) | Not in `LoanType`. In `loan_types.py`, add `F10 = "f10"` to `LoanType` and `LoanType.F10: LoanRules(years_at_one_rate=10)` to `LOAN_RULES`. Then add its name to `_LOAN_TYPE_NAMES` in `page_facts.py`. |
 | **Guarantee loans** (garantilån) | Variable rate with a rate cap. Would need a new `LoanType` and cap logic in the rate path. |
 | **Priority loans** (prioritetslån) | Bank loans with mortgage-grade security. Would need a new `LoanType` and LTV integration. |
 | **Kursskæring** (rate-cut fee) | Fee applied at each refinancing of variable-rate loans. No field or logic in the engine. The guide describes it as a domain concept. |

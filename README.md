@@ -135,6 +135,7 @@ This starts an MCP server on stdio exposing a `calculate_mortgage` tool that acc
 
 ```bash
 uv run pytest tests/ -v
+make test-js  # the shared page script; needs Node.js
 ```
 
 ## Loan types
