@@ -17,7 +17,6 @@ from boligregner.engine import (
     _irr,
     _monthly_rate,
     _rate_path,
-    _solve_for_n,
 )
 from boligregner.mcp_server import mcp
 from boligregner.models import (
@@ -515,24 +514,6 @@ class TestTLån:
                 maturity_years=35,
                 fixed_monthly_ydelse=Decimal(16000),
             )
-
-    def test_solve_for_n(self):
-        """Known values: 1M at 4% annual, payment 4774.15 → n ≈ 360 months.
-        The exact annuity for 360 months is 4774.153, so 4774.15 needs 361 months.
-        Using the exact annuity payment should give exactly 360."""
-        r = _monthly_rate(Decimal("0.04"))
-        exact_payment = _annuity_payment(Decimal(1000000), r, 360)
-        n = _solve_for_n(Decimal(1000000), r, exact_payment)
-        assert n == 360, f"Expected 360 with exact payment, got {n}"
-        n2 = _solve_for_n(Decimal(1000000), r, Decimal("4774.15"))
-        assert n2 == 361, f"Expected 361 with lower payment, got {n2}"
-
-    def test_solve_for_n_too_small_payment(self):
-        """Payment less than first month's interest → returns -1."""
-        r = _monthly_rate(Decimal("0.04"))
-        # 1M * 0.04/12 = 3333.33 → payment of 3000 doesn't cover interest
-        n = _solve_for_n(Decimal(1000000), r, Decimal(3000))
-        assert n == -1, f"Expected -1, got {n}"
 
 
 # ─── CITA/CIBOR/DESTR tests ──────────────────────────────────────────
@@ -3840,8 +3821,8 @@ class TestMonthlyYdelse:
         alt = calculate(inp).alternatives[0]
         assert alt.monthly_ydelse_before_tax == 8600
         assert alt.components[0].terminsydelse == 3 * 8600
-        quarters = _solve_for_n(Decimal(1_200_000), Decimal("0.01"), Decimal(24000))
-        assert alt.components[0].actual_maturity_years == Decimal(quarters) / 4
+        # ln(2) / ln(1.01) = 69.7 quarters
+        assert alt.components[0].actual_maturity_years == Decimal("17.5")
         assert alt.years[0].ydelse_before_tax == 12 * 8600
 
     @pytest.mark.parametrize("ppy", [1, 4, 12])
@@ -3859,6 +3840,72 @@ class TestMonthlyYdelse:
         """A misspelled or old name must not fall back to a default."""
         with pytest.raises(ValueError, match="Extra inputs are not permitted"):
             self._loan(4, **{old_name: Decimal(1)})
+
+
+# ─── The end of a loan ───────────────────────────────────────────────
+
+
+class TestLoanEndsWithinHorizon:
+    """The horizon and the yearly table agree on a loan that is paid off early."""
+
+    LOANS = {
+        "fixed_at_horizon": {
+            "loan_type": "fixed",
+            "rate": "0.04",
+            "maturity_years": 10,
+        },
+        "fixed_before_horizon": {
+            "loan_type": "fixed",
+            "rate": "0.04",
+            "maturity_years": 5,
+        },
+        "f1_before_horizon": {"loan_type": "f1", "rate": "0.03", "maturity_years": 5},
+        "tlaan_before_horizon": {
+            "loan_type": "t",
+            "rate": "0.03",
+            "maturity_years": 30,
+            "fixed_monthly_ydelse": "30000",
+        },
+    }
+
+    @staticmethod
+    def _calculate(loan, **input):
+        data = {
+            "desired_provenu": 2_500_000,
+            "start_date": "2026-10-02",
+            "horizon_years": 10,
+            "alternatives": [
+                {
+                    "label": "A",
+                    "components": [
+                        {"component": "realkredit", "bidragssats": "0.006"} | loan
+                    ],
+                }
+            ],
+        }
+        result = calculate(CalculatorInput.model_validate(data | input))
+        return result.alternatives[0]
+
+    @pytest.mark.parametrize("name", LOANS)
+    @pytest.mark.parametrize("tax_deduction", ["flat", "one_person"])
+    def test_horizon_matches_the_yearly_table(self, name, tax_deduction):
+        alt = self._calculate(self.LOANS[name], tax_deduction=tax_deduction)
+        scenario = next(s for s in alt.scenarios if s.rate_shock == 0)
+        table = sum(y.ydelse_after_tax for y in alt.years[:10])
+        assert abs(scenario.ydelse_total_after_tax - table) < Decimal("0.01")
+        assert abs(scenario.afdrag_total - alt.total_hovedstol) < Decimal("0.01")
+
+    @pytest.mark.parametrize("name", LOANS)
+    def test_nothing_is_left_to_pay(self, name):
+        for scenario in self._calculate(self.LOANS[name]).scenarios:
+            assert scenario.restgaeld == 0
+            assert scenario.indfrielse == 0
+            assert scenario.monthly_ydelse_end_after_tax == 0
+
+    def test_loan_without_a_provenu(self):
+        alt = self._calculate(self.LOANS["fixed_at_horizon"], desired_provenu=0)
+        assert alt.total_hovedstol == 0
+        assert all(s.periodeomkostning == 0 for s in alt.scenarios)
 
 
 # ─── Strict input ────────────────────────────────────────────────────
