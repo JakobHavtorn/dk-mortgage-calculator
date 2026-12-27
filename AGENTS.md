@@ -39,7 +39,7 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 
 - `FIXED` — Fixed-rate obligation (fast rente). Rate shocks affect bond redemption price, not amortization.
 - `F3` / `F5` / `F1` — Rentetilpasningslån (flexlån) with 3/5/1-year rate adjustment. Rate shocks affect amortization rate, redemption at par.
-- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. `_solve_for_n()` computes duration from the fixed payment. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
+- `T` — T-lån: fixed ydelse (`fixed_monthly_ydelse`, kr. per month), variable duration. The schedule ends when the loan is paid off. Rate shocks change duration, not payment, unless the loan would run past `maturity_years`: then `_fixed_payment()` raises the payment to the annuity that ends there. The `fixed_monthly_ydelse` in the result is the actual payment.
 - `CITA` — CITA-referencerente: short-period variable rate loan. Rate = `reference_rate` + `margin` + bidragssats. Rate shocks apply to the reference rate, not the margin. Uses a constant-rate-per-scenario model (same as flexlån for ÅOP). The horizon rate path applies an additional ACT/360→ACT/365 day-count conversion plus quarterly compounding via `_cita_rate_adjustment()` (PR #37); the ÅOP path is intentionally unchanged.
 - `CIBOR` — CIBOR-referencerente: same structure as CITA, being phased out in favor of DESTR.
 - `DESTR` — Compounded overnight rate replacing CIBOR. Same rate model as CITA but uses daily compounding converted to monthly equivalent via `_daily_to_monthly()`.
@@ -51,7 +51,7 @@ Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
 ## Key constraints
 
 ### Monetary values
-All monetary values in the engine are `Decimal`. Never use `float` for money. The `decimal` module's `ln()` and `ROUND_CEILING` are used for precision-critical calculations like `_solve_for_n()`.
+All monetary values in the engine are `Decimal`. Never use `float` for money. Every rente, bidrag, afdrag and restgæld after the first ydelse comes from one `_Schedule` per loan and rate change; do not amortize a loan anywhere else. ÅOP still has its own cash flow in `_aap()`.
 
 ### Names
 Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) and English for everything general (`monthly`, `before_tax`, `rate`, `maturity_years`). Use one name per concept, in input and result. Add each new Danish term to [Names in the code](docs/danish-mortgage-concepts.md#names-in-the-code).
