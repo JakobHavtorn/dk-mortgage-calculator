@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "dk-mortgage-calculator"
-version = "0.1.0"
+version = "0.0.0" # a placeholder: the git tags hold the version
 description = "Open-source Danish realkredit mortgage calculator: financing-alternative comparison with 5-year horizon analysis"
 readme = "README.md"
 requires-python = ">=3.11"

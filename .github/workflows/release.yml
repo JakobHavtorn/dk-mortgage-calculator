@@ -1,0 +1,46 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One release at a time. A newer run also covers the commits of a run it replaces.
+concurrency:
+  group: release
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  release:
+    name: Tag and release
+    needs: tests
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the tag and create the GitHub release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # semantic-release reads all commits since the last tag
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Check that a version exists
+        # Without a tag, semantic-release starts at 1.0.0
+        run: |
+          if [ -z "$(git tag --list 'v*' --merged HEAD)" ]; then
+            echo "::error::No version tag on main. Create the first one, for example v0.1.0."
+            exit 1
+          fi
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          npx --yes
+          --package semantic-release@26.0.3
+          --package conventional-changelog-conventionalcommits@10.4.3
+          semantic-release
