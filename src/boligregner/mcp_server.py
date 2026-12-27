@@ -173,7 +173,6 @@ def _strict_tool(fn: Callable[..., Any]) -> Tool:
     return tool
 
 
-# The server instance.  Importable as ``from boligregner.mcp_server import mcp``.
 mcp = MCPServer(
     name="dk-mortgage-calculator",
     title="dk-mortgage-calculator",

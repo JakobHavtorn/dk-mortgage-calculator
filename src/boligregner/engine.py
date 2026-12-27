@@ -103,7 +103,7 @@ def _make_alt(
                 maturity_years=30,
                 udstedelsesomkostninger_pct=Decimal(0),
                 provenu_share=bank_share,
-                payments_per_year=12,  # bank loans pay monthly
+                payments_per_year=12,
             ),
         ],
     )
@@ -156,7 +156,6 @@ PRESETS: dict[str, CalculatorInput] = {
         horizon_years=5,
         tax_rate=Decimal("0.336"),
         alternatives=[
-            # Alt 1: 30-yr DESTR
             _make_realkredit_only_alt(
                 label="30 år DESTR",
                 realkredit_type=LoanType.DESTR,
@@ -165,20 +164,18 @@ PRESETS: dict[str, CalculatorInput] = {
                 reference_rate=Decimal("0.0315"),
                 margin=Decimal("0.0025"),
             ),
-            # Alt 2: 30-yr F1 flexlån
             _make_realkredit_only_alt(
                 label="30 år F1",
                 realkredit_type=LoanType.F1,
                 realkredit_rate=Decimal("0.036"),
-                realkredit_kurs=Decimal(100),  # par for flexlån
+                realkredit_kurs=Decimal(100),
                 udstedelsesomkostninger_pct=Decimal("0.0177"),
             ),
-            # Alt 3: 30-yr 4% obligation
             _make_realkredit_only_alt(
                 label="30 år 4% obligation",
                 realkredit_type=LoanType.FIXED,
-                realkredit_rate=Decimal("0.04"),  # 4% coupon
-                realkredit_kurs=Decimal("94.52"),  # trading at discount
+                realkredit_rate=Decimal("0.04"),
+                realkredit_kurs=Decimal("94.52"),
                 udstedelsesomkostninger_pct=Decimal("0.0171"),
             ),
         ],
@@ -329,7 +326,6 @@ def _solve_for_n(hovedstol: Decimal, monthly_rate: Decimal, payment: Decimal) ->
     ratio = _ONE - interest / payment
     if ratio <= _ZERO:
         return -1
-    # Decimal.ln() preserves precision (getcontext().prec = 28)
     n_dec = -ratio.ln() / (_ONE + monthly_rate).ln()
     n_ceil = int(n_dec.to_integral_value(rounding=ROUND_CEILING))
     # Verify: if balance after n_ceil-1 months is already ~0, use n_ceil-1
@@ -400,7 +396,6 @@ def _amortize(
     """
     balance = hovedstol
 
-    # Determine the initial periodic payment (for non-T-lån)
     if payment is None:
         amort_months = n_months - interest_only_months
         r0 = _periodic_rate(rate_path[0], ppy) if rate_path else _ZERO
@@ -418,7 +413,6 @@ def _amortize(
         interest = balance * r
 
         if month_idx < interest_only_months:
-            # Interest-only period
             yield interest, _ZERO, balance
             continue
 
@@ -489,7 +483,6 @@ def _hovedstol_for_provenu(
     Round up to nearest thousand (boligregner rounds to whole thousands).
     """
     if kontantlaan:
-        # Kontantlån: amortize at par (kurs=100), derive obligationshovedstol separately.
         if (
             udstedelsesomkostninger_kr is not None
             and udstedelsesomkostninger_kr > _ZERO
@@ -505,7 +498,6 @@ def _hovedstol_for_provenu(
             raw_hoved = desired_provenu / net_factor
         hovedstol = _qceil(raw_hoved / Decimal(1000)) * Decimal(1000)
 
-        # Obligationshovedstol: bond face value at the actual issue kurs.
         kurs_factor = kurs / _HUNDRED
         if kurs_factor > _ZERO:
             raw_oblig = raw_hoved / kurs_factor
@@ -514,7 +506,6 @@ def _hovedstol_for_provenu(
             obligationshovedstol = hovedstol  # at par when kurs=0 (shouldn't happen)
         return hovedstol, obligationshovedstol, raw_hoved
 
-    # Obligationslån: hovedstol = obligationshovedstol (bond face value).
     if udstedelsesomkostninger_kr is not None and udstedelsesomkostninger_kr > _ZERO:
         kurs_factor = kurs / _HUNDRED
         if kurs_factor <= _ZERO:
@@ -720,10 +711,9 @@ def _compute_component(
         # Par cap: hovedstol at par (= provenu), bond issued at 100
         hovedstol = component_provenu
         obligationshovedstol = component_provenu
-        kursvaerdi = hovedstol  # at par, not kurs-discounted
+        kursvaerdi = hovedstol
         par_capped = True
     elif kontantlaan:
-        # Kontantlån: kursværdi = hovedstol (at par)
         kursvaerdi = hovedstol
     else:
         # Obligationslån: kursværdi = unrounded hovedstol × kurs / 100
@@ -873,7 +863,7 @@ def _bond_price(
         return _HUNDRED
 
     periodic_yield = yield_rate / Decimal(ppy)
-    r = coupon_rate / Decimal(ppy)  # periodic coupon rate
+    r = coupon_rate / Decimal(ppy)
     pv = _ZERO
     balance = remaining_balance
     n = Decimal(remaining_periods)
@@ -886,7 +876,7 @@ def _bond_price(
     for i in range(remaining_periods):
         interest = balance * r
         principal = payment - interest
-        cashflow = interest + principal  # total payment
+        cashflow = interest + principal
         pv += cashflow / (_ONE + periodic_yield) ** Decimal(i + 1)
         balance -= principal
 
@@ -1013,8 +1003,6 @@ def _horizon_scenarios(
             restgaeld_total += balance
 
             if spec.loan_type == LoanType.FIXED:
-                # The bond's coupon rate: coupon_rate when set (deep-discount bond),
-                # else spec.rate (standard behavior).
                 bond_coupon = (
                     spec.coupon_rate if spec.coupon_rate is not None else spec.rate
                 )
@@ -1046,7 +1034,6 @@ def _horizon_scenarios(
                     _DEFAULT_PREPAYMENT_PREMIUM,
                 )
                 payoff = balance * shocked_price / _HUNDRED
-                # Weight indfrielseskurs by balance share for proper average across components.
                 weighted_kurs += shocked_price * (
                     balance / total_balance if total_balance else _ZERO
                 )
@@ -1057,7 +1044,6 @@ def _horizon_scenarios(
                 )
             indfrielse_total += payoff
 
-            # After-tax ydelse at horizon
             remaining = n - horizon_n
             if remaining > 0:
                 r_end = _periodic_rate(
@@ -1143,8 +1129,6 @@ def _ltv_shares(
 
     realkredit_cap = min(max_realkredit_provenu / input.desired_provenu, _ONE)
 
-    # Original shares within realkredit and bank, used to distribute
-    # the capped realkredit budget among multiple realkredit components.
     orig_realkredit = sum(
         s.provenu_share for s in components if s.component == LoanComponent.REALKREDIT
     )
@@ -1156,12 +1140,10 @@ def _ltv_shares(
     for spec in components:
         if spec.component == LoanComponent.REALKREDIT:
             if orig_realkredit > _ZERO:
-                # Scale this component's realkredit share into the cap.
                 shares.append(realkredit_cap * spec.provenu_share / orig_realkredit)
             else:
                 shares.append(_ZERO)
         else:
-            # Bank gets the remainder of provenu after the realkredit cap.
             if orig_bank > _ZERO:
                 shares.append((_ONE - realkredit_cap) * spec.provenu_share / orig_bank)
             else:
@@ -1266,7 +1248,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
             realkredit_kontant += comp.kontant
             if comp.par_capped:
                 any_par_capped = True
-        # Bank components: residual provenu if any realkredit was par-capped
         bank_specs = [s for s in alt.components if s.component == LoanComponent.BANK]
         total_bank_share = sum(s.provenu_share for s in bank_specs)
         for i, spec in enumerate(alt.components):
@@ -1288,7 +1269,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
             [(spec, comp) for _, spec, comp in comp_results], tax
         )
 
-        # Aggregate
         total_hovedstol = sum(r.hovedstol for _, r in comp_results)
         total_kursvaerdi = sum(r.kursvaerdi for _, r in comp_results)
         total_udst = sum(r.udstedelsesomkostninger for _, r in comp_results)
@@ -1296,7 +1276,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         ydelse_bs = sum(r.monthly_ydelse_before_tax for _, r in comp_results)
         ydelse_es = sum(r.monthly_ydelse_after_tax for _, r in comp_results)
 
-        # Weighted-average ÅOP (by hovedstol)
         if total_hovedstol > _ZERO:
             aap = (
                 sum(r.aap_before_tax * r.hovedstol for _, r in comp_results)
@@ -1305,7 +1284,6 @@ def calculate(input: CalculatorInput) -> CalculatorResult:
         else:
             aap = _ZERO
 
-        # Weighted-average kurs
         if total_hovedstol > _ZERO:
             gns_kurs = (
                 sum(r.kurs * r.hovedstol for _, r in comp_results) / total_hovedstol

@@ -39,7 +39,6 @@ def _parse_danish_number(text: str) -> str | None:
     if not text or text in ("&nbsp;", "-"):
         return None
     text = text.replace(".", "").replace(",", ".")
-    # Strip trailing % or other non-numeric suffixes
     text = re.sub(r"[^0-9.\-]", "", text)
     if not text or text == "-":
         return None
@@ -107,7 +106,6 @@ def parse_overview(tables: list[list[list[str]]]) -> dict[str, Any]:
     """Parse the loan overview table (lånetype, rente, kurs, etc.)."""
     overview: dict[str, Any] = {}
 
-    # Find the overview table - it has "Lånetype:" in first column
     ov_table = _find_table_by_label(tables, "Lånetype:")
     if not ov_table:
         return overview
@@ -248,8 +246,6 @@ def parse_horizon(tables: list[list[list[str]]]) -> dict[str, Any]:
         if "Rentefald" not in header_text:
             continue
 
-        # Distinguish: combined table has "Samlet ydelse i perioden",
-        # realkredit-only has "Ydelse i perioden" (without "Samlet").
         labels = [row[0].lower() for row in table if row]
         is_combined = any("samlet ydelse" in l for l in labels)
 
@@ -282,7 +278,7 @@ def parse_amortization(tables: list[list[list[str]]]) -> list[dict[str, Any]]:
         header_text = " ".join(table[0]) if table else ""
         if "Restgæld efter afdrag" not in header_text:
             continue
-        for row in table[1:]:  # Skip header
+        for row in table[1:]:
             if not row or len(row) < 6:
                 continue
             period = row[0]
@@ -346,7 +342,6 @@ def parse_result_set(html_dir: Path) -> dict[str, Any]:
             result["pages"][i] = {"error": str(e)}
             print(f"  Page {i}: ERROR — {e}", file=sys.stderr)
 
-    # Build a flat summary of the reference values we care about
     result["summary"] = _build_summary(result["pages"])
     return result
 
@@ -386,7 +381,6 @@ def _build_summary(pages: dict[int, Any]) -> list[dict[str, Any]]:
             "horizon_date": dates.get("horizon_date"),
         }
 
-        # Extract both horizon views
         hz_combined = hz.get("combined", {})
         hz_realkredit = hz.get("realkredit", {})
 
@@ -413,7 +407,6 @@ def _build_summary(pages: dict[int, Any]) -> list[dict[str, Any]]:
             entry[f"{p}horizon_periodeomkostninger"] = hz_data.get(
                 "periodeomkostninger", {}
             ).get("unchanged")
-            # Also include shock scenarios
             for scenario in ("rentefall", "renterise"):
                 for field in ("rente_bidrag", "afdrag", "ydelse_total", "restgaeld"):
                     key = f"{p}horizon_{field}_{scenario}"

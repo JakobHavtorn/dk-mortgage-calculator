@@ -244,10 +244,8 @@ class LoanSpec(_StrictInput):
 
     @model_validator(mode="after")
     def validate_loan_constraints(self) -> LoanSpec:
-        # Afdragsfrihed: interest_only_years must be < maturity_years
         if Decimal(self.interest_only_years) >= self.maturity_years:
             raise ValueError("interest_only_years must be less than maturity_years")
-        # T-lån: requires fixed_monthly_ydelse; fixed_monthly_ydelse only for T-lån
         if self.loan_type == LoanType.T and self.fixed_monthly_ydelse is None:
             raise ValueError("T-lån requires fixed_monthly_ydelse")
         if self.loan_type != LoanType.T and self.fixed_monthly_ydelse is not None:
@@ -265,7 +263,6 @@ class LoanSpec(_StrictInput):
             raise ValueError(
                 "set udstedelsesomkostninger_pct or udstedelsesomkostninger_kr, not both"
             )
-        # A loan has either rate, or reference_rate and margin
         name = self.loan_type.value.upper()
         if self.loan_type in REFERENCE_RATE_TYPES:
             if self.reference_rate is None:
@@ -417,7 +414,7 @@ class LoanComponentResult(BaseModel):
         None  # Bond face value (only for kontantlån where it differs from hovedstol)
     )
     kurs: Decimal
-    kursvaerdi: Decimal  # kursværdi
+    kursvaerdi: Decimal
     udstedelsesomkostninger: Decimal
     kontant: Decimal  # actual cash received
     payments_per_year: int
@@ -428,8 +425,8 @@ class LoanComponentResult(BaseModel):
     monthly_ydelse_after_tax: Decimal  # kr./md, less this loan's share of the tax value
     # kr./md once afdrag starts, at today's rate. None without afdragsfrihed.
     monthly_ydelse_with_afdrag_before_tax: Decimal | None = None
-    aap_before_tax: Decimal  # ÅOP før skat (annual cost in percent)
-    interest_only_years: int = 0  # Years of afdragsfrihed (0 = standard annuity)
+    aap_before_tax: Decimal
+    interest_only_years: int = 0
     # T-lån: kr./md without bidrag. Above the input if that was too low to pay off
     # the loan within maturity_years. None for other loans.
     fixed_monthly_ydelse: Decimal | None = None
@@ -452,7 +449,7 @@ class ScenarioRow(BaseModel):
     ydelse_total_after_tax: Decimal  # rente and bidrag + afdrag
     restgaeld: Decimal  # remaining debt at horizon
     indfrielseskurs: Decimal  # at the horizon, weighted average of the loans
-    indfrielse: Decimal  # total payoff amount incl. costs at horizon
+    indfrielse: Decimal
     periodeomkostning: Decimal  # ydelse_total_after_tax + indfrielse − provenu
 
 
