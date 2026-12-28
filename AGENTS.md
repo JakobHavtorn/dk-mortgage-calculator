@@ -13,8 +13,12 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `loan_types.py` — `LoanType`, and `LOAN_RULES`: the fields, the rate rule, the default date of the first rate change and the longest term of each type
 - `models.py` — Pydantic schemas (LoanSpec, CalculatorInput, CalculatorResult, etc.)
 - `engine.py` — All mortgage math: hovedstol derivation, annuity amortization, ÅOP via IRR, horizon analysis, rate shocks, afdragsfrihed, T-lån
-- `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
 - `kurs.py` — The kurs of a callable fixed-rate obligation after a renteændring. The only place with a price model
+- `presets.py` — `PRESETS`, and `build_default_preset()`, which builds a validated `CalculatorInput` from `LoanTerms` (rates, kurs, bidragssats, udstedelsesomkostninger) per loan type
+- `market_terms.py` — A request in which a loan asks for `market_terms`: fills in the terms it leaves out, and lists them in the result with their source
+- `market_data.py` — `MarketData`: downloads a source when needed and keeps its reading in memory
+- `market_sources.py` — The web sources (`SOURCES`): download and parser for each
+- `price_lists.py` — Costs of a new loan per institute, copied from the price lists with their date
 - `http_server.py` — FastAPI HTTP adapter: POST /api/calculate, GET /api/presets, page routes
 - `http_cli.py` — uvicorn launcher for `http_server.app` (the `boligregner` console script)
 - `page_facts.py` — Domain facts for the page scripts, taken from `loan_types.py` and `models.py`: loan types with their form fields, belåningsgrænser, tax limits, default rate shocks
@@ -27,6 +31,7 @@ dk-mortgage-calculator is an open-source Danish realkredit (mortgage) calculator
 - `tests/test_engine.py` — Engine tests
 - `tests/reference_cases.py` — `REFERENCE_CASES`: inputs and results from boligregner.dk. Data only, for `test_engine.py` and the correctness report
 - `tests/test_presets.py` — Tests of the preset builder
+- `tests/test_market_data.py` — Tests of the market data, offline on excerpts of the pages (`tests/fixtures/`)
 - `scripts/correctness_report.py` — Diagnostic report comparing engine output to boligregner.dk reference data (run via `make report`)
 
 ## Loan types and features
@@ -42,9 +47,9 @@ All realkredit loans fall into two classes:
 - **Obligationslån** (CITA, and FIXED without `coupon_rate`): hovedstol = obligationshovedstol =
   `round_up_1000(provenu / (kurs/100 - udstedelsesomkostninger_pct))`. The standard derivation.
 
-For FIXED and CITA realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`_kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
+For FIXED and CITA realkredit, `kurs` in these formulas and in the result is the market kurs of the input minus the kursfradrag of 0.10 (`kurs_after_fradrag()`). The yield for the redemption price follows from the market kurs.
 
-Classification is handled by `_is_kontantlaan(spec)` in `engine.py`.
+Classification is handled by `is_kontantlaan(spec)` in `engine.py`.
 
 ### Loan types
 
@@ -71,6 +76,9 @@ Use Danish for Danish mortgage terms (`hovedstol`, `kurs`, `bidrag`, `ydelse`) a
 
 ### Strict input
 `CalculatorInput`, `FinancingAlternative` and `LoanSpec` reject unknown fields and contradictory values. `LoanSpec` has the fields of all loan types; `LOAN_RULES` says which of them a type needs and allows. Do not ignore or overwrite a value that the caller sent: raise an error. The one exception is a T-lån payment that is too low for `maturity_years`: the engine raises it, and the result has the actual payment. The MCP tool uses the same models; do not define the input a second time.
+
+### Market data
+The engine and `PRESETS` never depend on market data. `market_terms.py` fills in a request before the engine sees it, only for a loan with `market_terms`, and never replaces a given value. Every filled value has its source, date and status. If no source has a value, raise an error that names the field; do not use a default. A parser raises an error instead of guessing. Take the coupon and the kurs from the same bond. Do not download at import, in tests or when a page opens.
 
 ### Payment period
 `_amortize()` and the other primitives work per payment period (`payments_per_year`). The names of amounts per month say so: `fixed_monthly_ydelse` and `monthly_ydelse_*`. `terminsydelse` is the amount per payment of one loan. Convert only with `_per_month()` and `_fixed_payment()` in `engine.py`; adapters and templates show the amounts as they are.
@@ -102,7 +110,7 @@ All dynamic content inserted into HTML must go through `escapeHtml()`. This incl
 - Do not modify http_server.py templates path logic (uses `Path(__file__).parent`)
 - Do not use `text-transform: uppercase` on labels (sentence case only)
 - Do not hardcode alternative count or color count — both are dynamic
-- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `_is_kontantlaan(spec)` to dispatch to the par-based derivation
+- Do not derive obligationshovedstol for kontantlån (F1/F3/F5/T/CIBOR/DESTR, or FIXED with `coupon_rate`) — use `is_kontantlaan(spec)` to dispatch to the par-based derivation
 - Do not treat bidrag as non-deductible for any realkredit loan type
 - Do not use `TaxDeduction.FLAT` outside comparisons with boligregner.dk; every reference case asks for it explicitly
 
@@ -162,15 +170,14 @@ making material changes.
 |------|--------|---------|
 | `danish-mortgage-concepts.md` | reference | Domain knowledge about the Danish mortgage system. **Not an engine reference** — describes concepts the engine may not implement. |
 | `engine-coverage.md` | active | Maps concepts from the guide to what the engine implements (✅) and does not (❌). |
-| `market-data-sources.md` | research | Open-access data sources for live rates, bond prices, and bidragssatser. |
-| `market-data-plan.md` | planning | Design plan for live market data integration. Not yet implemented. |
+| `market-data-sources.md` | active | How `market_terms` works, its sources, and the sources we do not use. |
 | `correctness-gaps.md` | active | Remaining deviations from boligregner.dk reference cases. |
 
 ### When to update docs
 
 - **Add or change a `LoanType` or loan feature**: change the rules in `loan_types.py`, then update `engine-coverage.md` and `AGENTS.md`. If the concept is in the guide, verify the guide still describes the domain accurately.
 - **Change reference data or correctness tolerances**: update `correctness-gaps.md`. Reference cases themselves live in `tests/reference_cases.py` as `REFERENCE_CASES` dicts.
-- **Add or change a market data source**: update `market-data-sources.md` and `market-data-plan.md`.
+- **Add or change a market data source or a price list**: update `market-data-sources.md`.
 - **Rename or restructure `docs/`**: update cross-references in `README.md`, `AGENTS.md`, and other docs that link by filename.
 
 ### What NOT to do with docs

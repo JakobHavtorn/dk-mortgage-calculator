@@ -59,7 +59,7 @@ mortgage system; this document tracks the engine's scope.
 | Tax on the kursgevinst of a kontantlån | `_TaxRule.tax_on_gain()`; tax-free with `home_sold_at_horizon` on `CalculatorInput` | ✅ Implemented |
 | Redemption costs of realkredit | 1,000 kr. per loan + 0.2% kurtage when the obligationer are bought | ✅ Implemented |
 | LTV-based realkredit/bank split | `ejendomsvaerdi` + `ejendomstype` on `CalculatorInput` | ✅ Implemented |
-| Kursfradrag of fixed-rate and CITA loans | `_kurs_after_fradrag()` — 0.10 points | ✅ Implemented |
+| Kursfradrag of fixed-rate and CITA loans | `kurs_after_fradrag()` — 0.10 points | ✅ Implemented |
 | Issue costs (pct or nominal) | `udstedelsesomkostninger_pct` or `udstedelsesomkostninger_kr` | ✅ Implemented |
 | Custom redemption price | `indfrielseskurs` on `LoanSpec`, not for FIXED | ✅ Implemented |
 
@@ -119,8 +119,8 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 | **Kursskæring** (rate-cut fee) | Fee applied at each refinancing of variable-rate loans. No field or logic in the engine. The guide describes it as a domain concept. |
 | **Konvertering** (conversion) | Replacing an existing fixed-rate loan with a new one at a different coupon. The engine computes new loans from scratch, not conversions from an existing loan. |
 | **Omlægning** (refinancing) | Replacing an existing loan with new alternatives. Same gap as konvertering — no "existing loan" input. |
-| **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. See `docs/market-data-sources.md` for the planned lookup layer. |
-| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. No live market data fetching. See `docs/market-data-plan.md`. |
+| **LTV-based bidragssats** | Real Danish bidrag varies by `(institute, loan_type, LTV_band, afdragsfrihed)`. The engine uses a single flat `bidragssats` field. `market_terms` on a loan looks it up; see `docs/market-data-sources.md`. |
+| **Daily bond prices** | The engine uses a static `kurs` on `LoanSpec`. `market_terms` sets it from a web page that changes about once per week; see `docs/market-data-sources.md`. |
 | **Two-layer financing** (tolagsbelåning) | Historical (2013–2014). RO bonds are no longer used. The engine supports multi-component loans but does not model the SDO/RO split specifically. |
 | **Friværdi** (equity) | The guide computes equity as property value − remaining debt. The engine reports `restgæld` (remaining debt) but does not take property value as input for equity calculation (only for LTV split). |
 | **Market curve and volatility** | `kurs.py` uses a flat curve and a fixed volatility. boligregner.dk uses market data of the day. |
@@ -133,6 +133,5 @@ See [the tax rule](danish-mortgage-concepts.md#tax-value-of-interest-and-bidrag-
 ## See also
 
 - [Danish Mortgage Concepts Guide](danish-mortgage-concepts.md) — domain reference
-- [Market Data Sources](market-data-sources.md) — research on open-access data sources
-- [Market Data Implementation Plan](market-data-plan.md) — plan for live data integration (not yet implemented)
+- [Market Data](market-data-sources.md) — `market_terms` and its sources
 - [Correctness Gaps](correctness-gaps.md) — remaining deviations from boligregner.dk

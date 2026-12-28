@@ -110,7 +110,7 @@ Then open `http://127.0.0.1:8000/` or `http://127.0.0.1:8000/resultater/beregnin
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `POST` | `/api/calculate` | Accepts a `CalculatorInput` JSON body, returns `CalculatorResult` JSON, with a yearly table for each alternative |
+| `POST` | `/api/calculate` | Accepts a `CalculatorInput` JSON body, returns `CalculatorResult` JSON, with a yearly table for each alternative. A loan can ask for `market_terms` |
 | `GET` | `/api/presets` | Returns all available presets |
 | `GET` | `/api/presets/{name}` | Returns a named preset as `CalculatorInput` JSON |
 
@@ -121,6 +121,21 @@ curl -X POST http://127.0.0.1:8000/api/calculate \
   -d "$(curl -s http://127.0.0.1:8000/api/presets/default)"
 ```
 
+To use what an institute offers today, add `market_terms` to a loan and leave out its rate, kurs,
+bidragssats and costs. It works for `rd` (Realkredit Danmark) and `nordea`. For another institute,
+give all the terms.
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/calculate \
+  -H "Content-Type: application/json" \
+  -d '{"desired_provenu": 2500000, "start_date": "2026-12-27", "alternatives": [
+        {"label": "F5", "components": [{"component": "realkredit", "loan_type": "f5",
+         "maturity_years": 30, "market_terms": "nordea"}]}]}'
+```
+
+A value that you give always wins. `market_terms` in the result lists each value that was filled
+in, with its source and date. See [`docs/market-data-sources.md`](docs/market-data-sources.md).
+
 ### As an MCP tool
 
 The calculator is also exposed as an MCP (Model Context Protocol) tool for AI agents:
@@ -129,7 +144,7 @@ The calculator is also exposed as an MCP (Model Context Protocol) tool for AI ag
 uv run python -m boligregner.mcp_cli
 ```
 
-This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Set `include_years` to get the yearly table. Agents can use it to compute mortgage comparisons programmatically.
+This starts an MCP server on stdio exposing a `calculate_mortgage` tool that accepts a preset name, full input parameters, or a preset with changes. A loan has the same fields as in the HTTP API, and all loan types work. Set `include_years` to get the yearly table. Agents can use it to compute mortgage comparisons programmatically. `market_terms` works as in the HTTP API.
 
 ### Running tests
 

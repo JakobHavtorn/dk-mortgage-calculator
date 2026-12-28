@@ -22,16 +22,19 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools.base import Tool
 from pydantic import ConfigDict
 
-from .engine import calculate
-from .models import CalculatorInput, FinancingAlternative, TaxDeduction
+from .market_data import MarketData, SourceUnavailable
+from .market_terms import AlternativeRequest, CalculationRequest, calculate_request
+from .models import TaxDeduction
 from .presets import PRESETS
+
+market_data = MarketData()
 
 # ─── Tools ───────────────────────────────────────────────────────────
 
 
 def calculate_mortgage(
     desired_provenu: float | None = None,
-    alternatives: list[FinancingAlternative] | None = None,
+    alternatives: list[AlternativeRequest] | None = None,
     start_date: str | None = None,
     horizon_years: int | None = None,
     tax_rate: float | None = None,
@@ -61,6 +64,10 @@ def calculate_mortgage(
         "components": [{...}]}``. A component is a loan with the fields of
         :class:`~boligregner.models.LoanSpec`, the same as in the HTTP API.
         ``component``, ``loan_type`` and ``maturity_years`` are required.
+        Add ``market_terms`` with ``"rd"`` (Realkredit Danmark) or ``"nordea"`` to a
+        realkreditlån to use what that institute offers today for the rate, kurs,
+        bidragssats and costs that you leave out. For another institute, give all
+        terms. The first call with it takes some seconds.
         CITA/CIBOR/DESTR loans need ``reference_rate`` and ``margin``; all other
         loans need ``rate``. A T-lån also needs ``fixed_monthly_ydelse``.
     start_date:
@@ -104,6 +111,8 @@ def calculate_mortgage(
         ``monthly_ydelse_with_afdrag_before_tax`` is the amount once afdrag starts.
         For a T-lån, ``fixed_monthly_ydelse`` is the actual payment: higher than the
         input if that was too low to pay off the loan within ``maturity_years``.
+        ``market_terms`` lists each value that was filled in, with its source and
+        date. Tell the user about them, above all if ``status`` is ``"stale"``.
     """
     if preset is not None and preset not in PRESETS:
         raise ToolError(
@@ -124,8 +133,9 @@ def calculate_mortgage(
     }
     overrides = {name: value for name, value in arguments.items() if value is not None}
     try:
-        result = calculate(CalculatorInput.model_validate(base | overrides))
-    except ValueError as exc:
+        request = CalculationRequest.model_validate(base | overrides)
+        result = calculate_request(request, market_data)
+    except (ValueError, SourceUnavailable) as exc:
         # Pydantic's ValidationError is a ValueError. Give the agent a readable message.
         raise ToolError(str(exc)) from exc
     exclude = None if include_years else {"alternatives": {"__all__": {"years"}}}

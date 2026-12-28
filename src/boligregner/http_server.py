@@ -13,8 +13,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from .engine import calculate
-from .models import CalculatorInput, CalculatorResult
+from .market_data import MarketData, SourceUnavailable
+from .market_terms import (
+    CalculationRequest,
+    CalculationResponse,
+    calculate_request,
+)
 from .page_facts import page_facts
 from .presets import PRESETS
 
@@ -28,14 +32,18 @@ _TEMPLATE_DIR = Path(__file__).parent / "templates"
 templates = Jinja2Templates(directory=str(_TEMPLATE_DIR))
 templates.env.globals["page_facts"] = page_facts()
 
+market_data = MarketData()
 
-@app.post("/api/calculate", response_model=CalculatorResult)
-def api_calculate(input: CalculatorInput) -> CalculatorResult:
-    """Accept a CalculatorInput body and return the computed CalculatorResult."""
+
+@app.post("/api/calculate", response_model=CalculationResponse)
+def api_calculate(request: CalculationRequest) -> CalculationResponse:
+    """Calculate a CalculatorInput. A loan with `market_terms` gets today's terms."""
     try:
-        return calculate(input)
+        return calculate_request(request, market_data)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
+    except SourceUnavailable as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
 
 
 @app.get("/api/presets")

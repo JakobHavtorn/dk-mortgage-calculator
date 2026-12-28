@@ -472,6 +472,9 @@ function checkFormCanShow(input) {
     if (count('realkredit') !== 1 || count('bank') > 1) {
       throw new Error('Oversigten kan kun vise alternativer med ét realkreditlån og højst ét banklån. Det passer ikke med ' + label + '.');
     }
+    if (components.some(c => c.market_terms)) {
+      throw new Error('Oversigten kan ikke vise lån med dagens markedsvilkår. Det gælder ' + label + '.');
+    }
     if (components.some(c => c.component === 'bank' && !loanType(c.loan_type).fields.includes('rate'))) {
       throw new Error('Oversigten kan ikke vise et banklån med referencerente. Det gælder ' + label + '.');
     }

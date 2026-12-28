@@ -16,9 +16,9 @@ from boligregner.engine import (
     _compute_component,
     _hovedstol_for_provenu,
     _irr,
-    _kurs_after_fradrag,
     _monthly_rate,
     _TaxRule,
+    kurs_after_fradrag,
 )
 from boligregner.kurs import CallableBond
 from boligregner.loan_types import LOAN_RULES, _daily_to_monthly
@@ -766,7 +766,7 @@ class TestKursfradrag:
         )
         return result.alternatives[0].components[0]
 
-    def test_obligationslaan_pays_out_the_kurs_after_fradrag(self):
+    def test_obligationslaan_pays_out_thekurs_after_fradrag(self):
         loan = self._loan()
         assert loan.kurs == Decimal("95.94")
         assert loan.hovedstol == Decimal(5829000)
@@ -814,7 +814,7 @@ class TestKursfradrag:
             rate=Decimal("0.05"),
             maturity_years=20,
         )
-        assert _kurs_after_fradrag(spec) == Decimal(100)
+        assert kurs_after_fradrag(spec) == Decimal(100)
 
     def test_kurs_must_be_above_the_fradrag(self):
         with pytest.raises(ValueError, match="kursfradrag"):
@@ -1942,7 +1942,7 @@ class TestTaxDeduction:
         expected = calculate(
             PRESETS["default"].model_copy(update={"tax_deduction": TaxDeduction.COUPLE})
         )
-        assert result == expected.model_dump(mode="json")
+        assert result == expected.model_dump(mode="json") | {"market_terms": []}
 
 
 # ─── Payment period ──────────────────────────────────────────────────
@@ -2584,7 +2584,7 @@ class TestMcpTool:
         }
         expected = calculate(CalculatorInput.model_validate(arguments))
         result = self._call(**arguments, include_years=True).structured_content
-        assert result == expected.model_dump(mode="json")
+        assert result == expected.model_dump(mode="json") | {"market_terms": []}
 
     def test_arguments_match_the_api(self):
         """The tool lists the fields of CalculatorInput by hand. Add new ones there."""
@@ -2618,12 +2618,13 @@ class TestMcpTool:
         result = self._call(
             preset="default", horizon_years=7, include_years=True
         ).structured_content
-        assert result == expected.model_dump(mode="json")
+        assert result == expected.model_dump(mode="json") | {"market_terms": []}
 
     def test_years_are_left_out_by_default(self):
         expected = calculate(PRESETS["default"]).model_dump(mode="json")
         for alternative in expected["alternatives"]:
             del alternative["years"]
+        expected["market_terms"] = []
         assert self._call(preset="default").structured_content == expected
 
     @pytest.mark.parametrize(
