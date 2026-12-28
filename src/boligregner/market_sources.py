@@ -29,11 +29,9 @@ _MAX_BYTES = 5_000_000
 
 
 class Institute(str, Enum):
-    """The institutes that lend against a home in Denmark."""
+    """The institutes whose offers, bidragssatser and costs we can all read."""
 
-    JYSKE = "jyske"
     NORDEA = "nordea"
-    NYKREDIT = "nykredit"  # also Totalkredit
     RD = "rd"
 
 
@@ -56,41 +54,6 @@ class Source:
     name: str
     url: str
     fetch: Callable[[], Reading]
-
-
-# ─── DESTR: Danmarks Statistik ───────────────────────────────────────
-
-_STATBANK_API = "https://api.statbank.dk/v1/data"
-
-
-def _fetch_destr() -> Reading:
-    # "(-n+10)" is the latest 10 days. "(10)" would be only the 10th latest day.
-    query = {
-        "table": "DNRENTD",
-        "format": "CSV",
-        "variables": [
-            {"code": "INSTRUMENT", "values": ["DESNAA"]},
-            {"code": "LAND", "values": ["DK"]},
-            {"code": "OPGOER", "values": ["E"]},
-            {"code": "TID", "values": ["(-n+10)"]},
-        ],
-    }
-    return parse_destr(_download(_STATBANK_API, query))
-
-
-def parse_destr(csv_text: str) -> Reading:
-    """The newest DESTR rate. The latest days can have no rate yet ('..')."""
-    rates = {}
-    for line in csv_text.splitlines()[1:]:
-        *_, day, rate = line.split(";")
-        if rate != "..":
-            year, month, day_of_month = _match(r"(\d{4})M(\d\d)D(\d\d)", day)
-            rates[date(int(year), int(month), int(day_of_month))] = rate
-    if not rates:
-        raise ValueError("no DESTR rate")
-    newest = max(rates)
-    # DESTR can be negative, as in 2022.
-    return Reading(_percentage(rates[newest], lowest=-5), newest)
 
 
 # ─── The offers of an institute ──────────────────────────────────────
@@ -298,9 +261,7 @@ def parse_nordea(html: str) -> Reading:
 _MYBANKER_PAGE = "https://www.mybanker.dk/sammenlign/bolig/bidragssatser"
 
 _INSTITUTE_HEADINGS = {
-    Institute.JYSKE: "Jyske Realkredit",
     Institute.NORDEA: "Nordea Kredit",
-    Institute.NYKREDIT: "Nykredit/Totalkredit",
     Institute.RD: "Realkredit Danmark",
 }
 
@@ -308,12 +269,10 @@ _INSTITUTE_HEADINGS = {
 _BIDRAG_COLUMNS = {
     LoanType.FIXED: r"Fastforrentet lån",
     LoanType.F1: r"Flekslån F1(-F2)?",
-    LoanType.F3: r"Flekslån F(2-F4|3(-F4)?)",
-    LoanType.F5: r"Flekslån F5(-F\d+)?( & Kort Rente)?",
-    LoanType.CITA: r"F-kort|Flekskort|.*& Kort Rente",
+    LoanType.F3: r"Flekslån F3(-F4)?",
+    LoanType.F5: r"Flekslån F5( & Kort Rente)?",
+    LoanType.CITA: r"Flekskort|.*& Kort Rente",
 }
-# Jyske Realkredit has no CITA loan for private homes.
-_NOT_OFFERED = {(Institute.JYSKE, LoanType.CITA)}
 
 # The part of the property value that each row covers.
 _LTV_BANDS = {
@@ -332,7 +291,7 @@ def _fetch_bidragssatser() -> Reading:
 
 
 def parse_bidragssatser(html: str) -> Reading:
-    """The bidragssatser of all institutes, for private homes.
+    """The bidragssatser of our institutes, for private homes.
 
     Each institute has a table. Its first row has a name per loan type, its second
     row has "Med afdrag" and "Uden afdrag" under each name.
@@ -350,8 +309,6 @@ def parse_bidragssatser(html: str) -> Reading:
         if [band[0] for band in bands] != list(_LTV_BANDS):
             raise ValueError(f"unknown LTV bands for {heading}")
         for loan_type, pattern in _BIDRAG_COLUMNS.items():
-            if (institute, loan_type) in _NOT_OFFERED:
-                continue
             for with_afdrag in (True, False):
                 suffix = "Med afdrag" if with_afdrag else "Uden afdrag"
                 columns = [
@@ -384,22 +341,16 @@ def average_bidragssats(
 
 # ─── The sources ─────────────────────────────────────────────────────
 
-DESTR = Source(
-    "Danmarks Statistik, DNRENTD",
-    "https://www.statistikbanken.dk/DNRENTD",
-    _fetch_destr,
-)
 RD_FIXED = Source("Realkredit Danmark, tilbudskurser", _RD_PAGE, _fetch_rd_fixed)
 RD_FLEX = Source("Realkredit Danmark, FlexLån K", _RD_PAGE, _fetch_rd_flex)
 FLEXKORT = Source("Realkredit Danmark, FlexKort", _FLEXKORT_PAGE, _fetch_flexkort)
 NORDEA = Source("Nordea, kurser og renter", _NORDEA_PAGE, _fetch_nordea)
 BIDRAGSSATSER = Source("Mybanker, bidragssatser", _MYBANKER_PAGE, _fetch_bidragssatser)
 
-SOURCES = (DESTR, RD_FIXED, RD_FLEX, FLEXKORT, NORDEA, BIDRAGSSATSER)
+SOURCES = (RD_FIXED, RD_FLEX, FLEXKORT, NORDEA, BIDRAGSSATSER)
 
-# The sources with the offers of each institute. An institute that is missing has no
-# page that we can read: Totalkredit shows its prices only to browsers, and Jyske
-# blocks automated requests.
+# The sources with the offers of each institute. Nordea does not show the rentetillæg
+# of its CITA loan.
 FIXED_OFFERS = {Institute.NORDEA: NORDEA, Institute.RD: RD_FIXED}
 FLEX_OFFERS = {Institute.NORDEA: NORDEA, Institute.RD: RD_FLEX}
 CITA_OFFERS = {Institute.RD: FLEXKORT}
@@ -408,14 +359,9 @@ CITA_OFFERS = {Institute.RD: FLEXKORT}
 # ─── Download ────────────────────────────────────────────────────────
 
 
-def _download(url: str, json_body: dict | None = None) -> str:
-    """The text at the URL. With a body, the request is a POST."""
-    headers = {"User-Agent": _USER_AGENT}
-    data = None
-    if json_body is not None:
-        headers["Content-Type"] = "application/json"
-        data = json.dumps(json_body).encode()
-    request = Request(url, data=data, headers=headers)
+def _download(url: str) -> str:
+    """The text at the URL."""
+    request = Request(url, headers={"User-Agent": _USER_AGENT})
     with urlopen(request, timeout=_TIMEOUT_SECONDS) as response:
         body = response.read(_MAX_BYTES + 1)
     if len(body) > _MAX_BYTES:

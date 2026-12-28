@@ -35,7 +35,6 @@ from .market_data import MarketData
 from .market_sources import (
     BIDRAGSSATSER,
     CITA_OFFERS,
-    DESTR,
     FIXED_OFFERS,
     FLEX_OFFERS,
     Institute,
@@ -167,14 +166,11 @@ class CalculationResponse(CalculatorResult):
 
 # ─── Fill in the terms ───────────────────────────────────────────────
 
-# T-lån: the rate of a loan that is refinanced each year, as F1. DESTR
-# or CIBOR: no source has a bidragssats, so we use the other short rate, CITA.
-_SAME_RATE_AS = {LoanType.T: LoanType.F1}
-_SAME_BIDRAG_AS = {
-    LoanType.T: LoanType.F1,
-    LoanType.DESTR: LoanType.CITA,
-    LoanType.CIBOR: LoanType.CITA,
-}
+# A T-lån is a loan that is refinanced each year here, so it has the terms of F1.
+_SAME_TERMS_AS = {LoanType.T: LoanType.F1}
+
+# No source shows both the reference rate and the rentetillæg of these.
+_NO_MARKET_TERMS = (LoanType.CIBOR, LoanType.DESTR)
 
 # The part of the property value that realkredit covers when we do not know the value.
 _DEFAULT_LTV = Decimal("0.8")
@@ -239,6 +235,11 @@ class _Loan:
         another institute would make a comparison wrong.
         """
         loan_type = self.request.loan_type
+        if loan_type in _NO_MARKET_TERMS:
+            raise ValueError(
+                f"market_terms is not for a {loan_type.value.upper()} loan: "
+                "leave it out and give all terms"
+            )
         if loan_type == LoanType.FIXED:
             self._fill_obligation(data)
         elif loan_type == LoanType.CITA:
@@ -249,14 +250,9 @@ class _Loan:
                 reference_rate=lambda loan: loan.coupon - loan.margin,
                 margin=lambda loan: loan.margin,
             )
-        elif loan_type == LoanType.DESTR:
-            self.fill(data, DESTR, reference_rate=lambda rate: rate)
-            self._fill_offer(data, {}, margin=None)
-        elif loan_type == LoanType.CIBOR:
-            self._fill_offer(data, {}, reference_rate=None, margin=None)
         else:
             key = (
-                _SAME_RATE_AS.get(loan_type, loan_type),
+                _SAME_TERMS_AS.get(loan_type, loan_type),
                 self.request.interest_only_years == 0,
             )
 
@@ -325,18 +321,13 @@ class _Loan:
         """Fill in the bidragssats for this part of the property value."""
         request = self.request
         institute = request.market_terms
-        loan_type = _SAME_BIDRAG_AS.get(request.loan_type, request.loan_type)
+        loan_type = _SAME_TERMS_AS.get(request.loan_type, request.loan_type)
+        key = institute, loan_type, request.interest_only_years == 0
         extra = Decimal(0)
-        if institute in PRICE_LISTS and request.payments_per_year == 4:
+        if request.payments_per_year == 4:
             extra = PRICE_LISTS[institute].quarterly_bidragstillaeg
 
         def bidragssats(table) -> Decimal:
-            key = institute, loan_type, request.interest_only_years == 0
-            if key not in table:
-                raise ValueError(
-                    f"{institute.value} has no {request.loan_type.value.upper()} loan: "
-                    "give bidragssats in the request"
-                )
             return average_bidragssats(table[key], bottom, top) + extra
 
         self.fill(data, BIDRAGSSATSER, bidragssats=bidragssats)
@@ -348,13 +339,7 @@ class _Loan:
             "udstedelsesomkostninger_kr",
         }:
             return
-        institute = self.request.market_terms
-        if institute not in PRICE_LISTS:
-            raise ValueError(
-                f"no price list for {institute.value}: "
-                "give udstedelsesomkostninger_pct or udstedelsesomkostninger_kr"
-            )
-        prices = PRICE_LISTS[institute]
+        prices = PRICE_LISTS[self.request.market_terms]
         spec = self.spec()
         kurs = Decimal(100) if is_kontantlaan(spec) else kurs_after_fradrag(spec)
         self._add(

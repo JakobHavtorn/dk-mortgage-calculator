@@ -18,7 +18,6 @@ from boligregner.engine import calculate
 from boligregner.market_data import MarketData
 from boligregner.market_sources import (
     BIDRAGSSATSER,
-    DESTR,
     FLEXKORT,
     NORDEA,
     RD_FIXED,
@@ -29,7 +28,6 @@ from boligregner.market_sources import (
     Obligation,
     average_bidragssats,
     parse_bidragssatser,
-    parse_destr,
     parse_flexkort,
     parse_nordea,
     parse_rd_fixed,
@@ -54,7 +52,6 @@ def _read(name: str) -> str:
 
 
 READINGS = {
-    DESTR: lambda: parse_destr(_read("dst_destr.csv")),
     RD_FIXED: lambda: parse_rd_fixed(_read("rd_fixed.json")),
     RD_FLEX: lambda: parse_rd_flex(_read("rd_flex.json")),
     FLEXKORT: lambda: parse_flexkort(_read("rd_flexkort.html")),
@@ -72,23 +69,6 @@ def no_network(monkeypatch):
 
 
 # ─── Parsers ─────────────────────────────────────────────────────────
-
-
-class TestParseDestr:
-    def test_newest_day_with_a_rate(self):
-        reading = parse_destr(_read("dst_destr.csv"))
-        assert reading.data == Decimal("0.02255")
-        assert reading.as_of == date(2026, 12, 21)  # 22 December is '..'
-
-    def test_negative_rate(self):
-        assert parse_destr("TID;INDHOLD\n2022M01D03;-0,5870").data == Decimal(
-            "-0.00587"
-        )
-
-    @pytest.mark.parametrize("csv", ["", "TID;INDHOLD\n2026M12D22;.."])
-    def test_no_rate(self, csv):
-        with pytest.raises(ValueError, match="no DESTR rate"):
-            parse_destr(csv)
 
 
 class TestParseRdFixed:
@@ -205,17 +185,7 @@ class TestParseBidragssatser:
     @pytest.mark.parametrize(
         ("institute", "with_afdrag", "without"),
         [
-            # FIXED, F1, F3, F5 and CITA. Jyske Realkredit has no CITA loan.
-            (
-                Institute.JYSKE,
-                ("0.5625", "0.7500", "0.9250", "0.7750", None),
-                ("0.7175", "1.0175", "1.1925", "0.9300", None),
-            ),
-            (
-                Institute.NYKREDIT,
-                ("0.7375", "1.1750", "1.0750", "0.8750", "0.9000"),
-                ("0.9050", "1.4250", "1.3250", "1.1250", "1.1500"),
-            ),
+            # FIXED, F1, F3, F5 and CITA
             (
                 Institute.NORDEA,
                 ("0.5375", "1.0500", "0.9500", "0.7500", "0.7500"),
@@ -235,9 +205,6 @@ class TestParseBidragssatser:
         for afdrag, percentages in ((True, with_afdrag), (False, without)):
             for loan_type, percent in zip(types, percentages):
                 key = institute, loan_type, afdrag
-                if percent is None:
-                    assert key not in bidragssatser
-                    continue
                 average = average_bidragssats(
                     bidragssatser[key], Decimal(0), Decimal("0.8")
                 )
@@ -379,14 +346,6 @@ class TestMarketTerms:
                 },
             ),
             (
-                _loan("destr", margin="0.004"),
-                {"reference_rate": "0.02255", "bidragssats": "0.008563"},
-            ),
-            (
-                _loan("cibor", reference_rate="0.025", margin="0.004"),
-                {"bidragssats": "0.008563"},
-            ),
-            (
                 _loan("f5", interest_only_years=10),
                 {"rate": "0.0328", "bidragssats": "0.009725"},
             ),
@@ -427,20 +386,24 @@ class TestMarketTerms:
                 _, (terms,) = market.fill(loan | {"market_terms": institute})
                 assert terms["rate"].value == Decimal(rate)
 
-    @pytest.mark.parametrize(
-        ("loan_type", "institute"),
-        [("f1", "nordea"), ("cita", "nordea")]
-        + [(t, i) for t in ("fixed", "f3", "cita") for i in ("nykredit", "jyske")],
-    )
-    def test_no_rate_from_another_institute(self, market, loan_type, institute):
-        message = f"of a {loan_type.upper()} loan from {institute}"
+    @pytest.mark.parametrize("loan_type", ["f1", "cita"])
+    def test_no_rate_from_another_institute(self, market, loan_type):
+        """Realkredit Danmark has these rates, and Nordea does not."""
+        message = f"of a {loan_type.upper()} loan from nordea"
         with pytest.raises(ValueError, match=message):
-            market.fill(_loan(loan_type, market_terms=institute))
+            market.fill(_loan(loan_type, market_terms="nordea"))
+
+    @pytest.mark.parametrize("loan_type", ["destr", "cibor"])
+    def test_no_market_terms_for_cibor_and_destr(self, market, loan_type):
+        loan = _loan(loan_type, reference_rate="0.02", margin="0.01")
+        with pytest.raises(ValueError, match="market_terms is not for a"):
+            market.fill(loan)
+        assert market.downloads == []
 
     def test_own_rate_with_the_bidrag_and_costs_of_the_institute(self, market):
-        _, (terms,) = market.fill(_loan("f3", market_terms="nykredit", rate="0.032"))
+        _, (terms,) = market.fill(_loan("f1", market_terms="nordea", rate="0.032"))
         assert set(terms) == {"bidragssats", "udstedelsesomkostninger_kr"}
-        assert terms["bidragssats"].value == Decimal("0.01075")
+        assert terms["bidragssats"].value == Decimal("0.0105")
 
     @pytest.mark.parametrize(
         ("name", "value"),
@@ -547,21 +510,7 @@ class TestMarketTerms:
                 {},
                 None,  # uses the 30-year obligation with afdragsfrihed
             ),
-            (_loan("destr"), {}, "no market value for margin of a DESTR loan"),
-            (_loan("cibor"), {}, "reference_rate and margin of a CIBOR loan"),
             (_loan("t"), {}, "T requires fixed_monthly_ydelse"),
-            (
-                _loan(
-                    "cita", market_terms="jyske", reference_rate="0.02", margin="0.01"
-                ),
-                {},
-                "jyske has no CITA loan",
-            ),
-            (
-                _loan("f1", market_terms="jyske", rate="0.03"),
-                {},
-                "no price list for jyske",
-            ),
             (
                 _loan("f1"),
                 {"ejendomsvaerdi": 5_000_000, "ejendomstype": "leisure"},
@@ -578,7 +527,7 @@ class TestMarketTerms:
             market.fill(loan, **input)
 
     @pytest.mark.parametrize(
-        "changes", [{"market_terms": "danske"}, {"component": "bank"}, {"rat": "0.03"}]
+        "changes", [{"market_terms": "jyske"}, {"component": "bank"}, {"rat": "0.03"}]
     )
     def test_wrong_request(self, changes):
         with pytest.raises(ValueError):
@@ -656,9 +605,11 @@ class TestHttp:
         ]
 
     def test_no_market_value_is_a_wrong_request(self, client):
-        response = client.post("/api/calculate", json=_data(_loan("destr")))
+        response = client.post(
+            "/api/calculate", json=_data(_loan("cita", market_terms="nordea"))
+        )
         assert response.status_code == 422
-        assert "margin of a DESTR loan" in response.json()["detail"]
+        assert "margin of a CITA loan" in response.json()["detail"]
 
     def test_failed_source(self, client, market):
         market.down = {RD_FLEX}
@@ -695,9 +646,11 @@ class TestMcp:
         result = self._call(**data, include_years=True)
         assert CalculationResponse.model_validate(result) == expected
 
-    @pytest.mark.parametrize("down", [set(), {DESTR}])
+    @pytest.mark.parametrize("down", [set(), {NORDEA}])
     def test_errors_are_readable(self, market, down):
         market.down = down
-        message = "DNRENTD fails" if down else "no market value for margin"
+        message = (
+            "Nordea, kurser og renter fails" if down else "no market value for rate"
+        )
         with pytest.raises(Exception, match=message):
-            self._call(**_data(_loan("destr")))
+            self._call(**_data(_loan("f1", market_terms="nordea")))

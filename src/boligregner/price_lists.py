@@ -65,7 +65,6 @@ class PriceList:
             costs = new
 
 
-# Jyske Realkredit is missing: its price list is not open to automated requests.
 PRICE_LISTS = {
     Institute.NORDEA: PriceList(
         name="Nordea Kredit, prisliste",
@@ -73,13 +72,6 @@ PRICE_LISTS = {
         as_of=date(2026, 9, 11),
         laanesagsgebyr=Decimal(3500),
         afregningsprovision=_provision_nordea,
-    ),
-    Institute.NYKREDIT: PriceList(
-        name="Totalkredit, prisblad",
-        url="https://www.totalkredit.dk/siteassets/dokumenter/privat/prisblad/prisblad--privat.pdf",
-        as_of=date(2026, 7, 1),
-        laanesagsgebyr=Decimal(4000),
-        afregningsprovision=_provision,
     ),
     Institute.RD: PriceList(
         name="Realkredit Danmark, prisblad",

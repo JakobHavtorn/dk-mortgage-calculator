@@ -121,8 +121,9 @@ curl -X POST http://127.0.0.1:8000/api/calculate \
   -d "$(curl -s http://127.0.0.1:8000/api/presets/default)"
 ```
 
-To use today's market terms, add `market_terms` with an institute (`nordea`, `nykredit`, `rd` or
-`jyske`) to a loan, and leave out its rate, kurs, bidragssats and costs:
+To use what an institute offers today, add `market_terms` to a loan and leave out its rate, kurs,
+bidragssats and costs. It works for `rd` (Realkredit Danmark) and `nordea`. For another institute,
+give all the terms.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/api/calculate \

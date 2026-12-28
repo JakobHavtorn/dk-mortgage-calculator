@@ -64,10 +64,10 @@ def calculate_mortgage(
         "components": [{...}]}``. A component is a loan with the fields of
         :class:`~boligregner.models.LoanSpec`, the same as in the HTTP API.
         ``component``, ``loan_type`` and ``maturity_years`` are required.
-        Add ``market_terms`` with an institute (``"nordea"``, ``"nykredit"``,
-        ``"rd"`` or ``"jyske"``) to a realkreditlån to use today's Danish market
-        terms for the rate, kurs, bidragssats and costs that you leave out. The
-        first call with it takes some seconds.
+        Add ``market_terms`` with ``"rd"`` (Realkredit Danmark) or ``"nordea"`` to a
+        realkreditlån to use what that institute offers today for the rate, kurs,
+        bidragssats and costs that you leave out. For another institute, give all
+        terms. The first call with it takes some seconds.
         CITA/CIBOR/DESTR loans need ``reference_rate`` and ``margin``; all other
         loans need ``rate``. A T-lån also needs ``fixed_monthly_ydelse``.
     start_date:

@@ -7,7 +7,7 @@ last_updated: 2026-12-27
 # Market Data
 
 A realkreditlån with `market_terms` can leave out its rate, kurs, bidragssats and costs. The
-server fills them in with today's values before it calculates, and the result lists each value
+server fills them in with what the institute offers today before it calculates, and the result lists each value
 with its source. The engine and `PRESETS` do not use market data.
 
 ## How it works
@@ -16,7 +16,8 @@ with its source. The engine and `PRESETS` do not use market data.
 {"component": "realkredit", "loan_type": "f5", "maturity_years": 30, "market_terms": "nordea"}
 ```
 
-`market_terms` names the institute: `nordea`, `nykredit` (also Totalkredit), `rd` or `jyske`.
+`market_terms` names the institute: `rd` (Realkredit Danmark) or `nordea`. For any other
+institute, leave it out and give all the terms from the offer.
 
 ```mermaid
 flowchart LR
@@ -55,22 +56,19 @@ To add a source, write its two functions, add a `Source` to `SOURCES`, and use i
 
 Offers for a new loan, read on 27 December 2026:
 
-| Loan | Term | Realkredit Danmark | Nordea | Totalkredit | Jyske |
-|---|---|---|---|---|---|
-| FIXED, 30 years | `rate`, `kurs` | 4%, 95.86 | 4%, 95.90 | – | – |
-| F1 (and T) | `rate` | 3.38% | not offered | – | – |
-| F3 | `rate` | 3.25% | 3.17% | – | – |
-| F5 | `rate` | 3.30% | 3.29% | – | – |
-| CITA | `reference_rate`, `margin` | 2.52% + 0.50% | – | – | not offered |
-| All | `bidragssats` | yes | yes | yes | yes |
-| All | `udstedelsesomkostninger_kr` | yes | yes | yes | – |
+| Loan | Term | Realkredit Danmark | Nordea |
+|---|---|---|---|
+| FIXED, 30 years | `rate`, `kurs` | 4%, 95.86 | 4%, 95.90 |
+| F1 (and T) | `rate` | 3.38% | – |
+| F3 | `rate` | 3.25% | 3.17% |
+| F5 | `rate` | 3.30% | 3.29% |
+| CITA | `reference_rate`, `margin` | 2.52% + 0.50% | – |
+| All | `bidragssats` | yes | yes |
+| All | `udstedelsesomkostninger_kr` | yes | yes |
 
-A "–" has no source: the caller gives the value, or gets an error that names it.
-
-- **DESTR:** `reference_rate` is 2.255% from Danmarks Statistik, table DNRENTD, for every
-  institute. `margin` has no source.
-- **CIBOR:** no source. Realkredit Danmark shows the rate of its Cibor6 loan, but not the
-  rentetillæg in it.
+Nordea gives no new F1 loans, and it does not show the rentetillæg of its CITA loan. For these the
+caller gives the rate, or gets an error that names it. `market_terms` is an error on a CIBOR or
+DESTR loan: no source shows both its reference rate and its rentetillæg.
 
 | Source | Page |
 |---|---|
@@ -79,14 +77,15 @@ A "–" has no source: the caller gives the value, or gets an error that names i
 | Nordea | [Hvad koster det at låne 500.000 kr.](https://www.nordea.dk/privat/produkter/boliglaan/hvad-koster-det-at-laane-en-halv-million.html) |
 | Mybanker | [Bidragssatser](https://www.mybanker.dk/sammenlign/bolig/bidragssatser) |
 
-**Totalkredit** has [a price list](https://www.totalkredit.dk/boliglan/kurser-og-priser/) that a
-browser can show. Its data address does not answer our client, so we do not read it. Another page
-has [the auction results](https://www.totalkredit.dk/boliglan/mit-laan/rentetilpasning/rentetilpasning-resultater/)
-(F1 3.44%, F3 3.44%, F5 3.53%), but those are for existing loans that are refinanced on 1 January
-2027, not for a new loan. **Jyske** blocks automated requests (403).
+An institute is in the list only if we can read its rates, bidragssatser and costs:
 
-The robots.txt files of Realkredit Danmark, Nordea and Mybanker allow these pages. The Statbank
-API has no robots.txt; its data has the CC 4.0 BY licence.
+- **Totalkredit** has [a price list](https://www.totalkredit.dk/boliglan/kurser-og-priser/) that a
+  browser can show. Its data address does not answer our client. Another page has
+  [auction results](https://www.totalkredit.dk/boliglan/mit-laan/rentetilpasning/rentetilpasning-resultater/),
+  but those are for existing loans at a refinancing.
+- **Jyske** asks visitors to confirm that they are human, so a program cannot read its pages.
+
+The robots.txt files of Realkredit Danmark, Nordea and Mybanker allow these pages.
 
 ### Fixed rate
 
@@ -122,12 +121,6 @@ ydelse has the kuponrente, and later payments a rate that is 0.03 points lower.
 
 No source has the kurs of the bond, so the loan keeps the default kurs of 100.
 
-### DESTR
-
-`POST https://api.statbank.dk/v1/data` with `INSTRUMENT=DESNAA`, `LAND=DK`, `OPGOER=E`.
-`TID=(-n+10)` gives the latest 10 days. `TID=(10)` gives only the 10th latest day. The latest
-days can have `..` instead of a rate.
-
 ### Bidragssatser
 
 The page has one table per institute, with a row for 0-40%, 40-60% and over 60% of the property
@@ -141,15 +134,13 @@ value, and columns with and without afdrag. It has no date.
 - **Afdragsfrihed:** the engine has one bidragssats for the full term, so a loan with
   afdragsfrihed keeps the higher one after that period too.
 - **Quarterly payments:** Realkredit Danmark adds 0.05 points, by its price list.
-- **DESTR and CIBOR (assumption):** they get the bidragssats of the CITA loan.
-- **KundeKroner** and other discounts are not included.
+- **Discounts** are not included.
 
 ### Udstedelsesomkostninger
 
 | Institute | Lånesagsgebyr | Afregningsprovision | Price list |
 |---|---|---|---|
 | Nordea | 3,500 kr. | 0.15%, at most 3,000 kr.; 0.10% above 3 million kr. | 11 September 2026 |
-| Totalkredit | 4,000 kr. ("up to") | 0.15% | 1 July 2026 |
 | Realkredit Danmark | 4,000 kr. | 0.15% | 23 September 2026 |
 
 To this we add the tinglysningsafgift: 1.25% of the hovedstol + 1,825 kr.
@@ -170,6 +161,6 @@ Check them when a year changes.
 | ECB, `MIR/M.DK.B.A2C.A.R.A.2250.DKK.N` | Average rate of new housing loans in Denmark | Works: 4.14% for October 2026, but the answer took 12 seconds |
 | Danmarks Statistik, table DNRNURI | Average effective rate and bidragssats per fixation period | Works. An effective rate includes bidrag, so it is not a `rate` |
 | Finans Danmark, obligationsrenter | Average bond yields, as XLSX | The page works; we did not open the file. A yield is not the coupon of a bond, so do not combine it with a kurs |
-| Jyske Bank | CIBOR, CITA and prices | Blocks automated requests (403, also for robots.txt) |
+| Danmarks Statistik, table DNRENTD | DESTR | Works: 2.255% on 21 December. No source has a rentetillæg for a DESTR loan |
 | DFBF | CIBOR and CITA | Not checked again. Needs a registration |
 | Nasdaq Copenhagen | Bond prices | Not checked again. Paid |
